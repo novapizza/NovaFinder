@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatSize, novaFileUrl } from '../../renderer/lib/formatters'
+import { formatDate, formatSize, novaFileUrl } from '../../renderer/lib/formatters'
 
 describe('formatSize', () => {
   it('returns "Zero bytes" for 0', () => {
@@ -39,5 +39,12 @@ describe('novaFileUrl', () => {
 
   it('handles paths with spaces', () => {
     expect(novaFileUrl('/Users/test/my file.pdf')).toBe('file:///Users/test/my file.pdf')
+  })
+})
+
+describe('formatDate', () => {
+  it('writes YYYY-MM-DD HH:MM in 24-hour time', () => {
+    expect(formatDate(new Date(2026, 11, 2, 15, 6).getTime())).toBe('2026-12-02 15:06')
+    expect(formatDate(new Date(2026, 0, 9, 0, 5).getTime())).toBe('2026-01-09 00:05')
   })
 })

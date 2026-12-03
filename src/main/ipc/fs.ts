@@ -326,11 +326,34 @@ export function registerFsHandlers() {
 
   ipcMain.handle('fs:trashPath', () => path.join(os.homedir(), '.Trash'))
 
+  // Whether the user's Trash holds anything (.DS_Store doesn't count), for
+  // the sidebar's Empty Trash. Null when the app can't read it (no Full
+  // Disk Access), so the button stays usable.
+  ipcMain.handle('fs:trashHasItems', async () => {
+    try {
+      const names = await fs.readdir(path.join(os.homedir(), '.Trash'))
+      return names.some((n) => n !== '.DS_Store' && n !== '.localized')
+    } catch {
+      return null
+    }
+  })
+
+  // The disks Finder shows under /Volumes: real mount points without the
+  // nobrowse flag. macOS mounts its own volumes there nobrowse (Recovery),
+  // and /Volumes/Macintosh HD is only a link to /, so neither is listed.
+  ipcMain.handle('fs:listVolumes', () => browsableVolumes())
+
   // Eject a mounted volume on macOS via `diskutil eject`. Resolves only on
   // success; rejects with stderr text so the renderer can surface it.
+  // Refuses anything the sidebar wouldn't list and anything on the startup
+  // disk: `diskutil eject` acts on the whole disk, not just the volume.
   ipcMain.handle('fs:eject', async (_e, volumePath: string) => {
-    if (!volumePath.startsWith('/Volumes/')) {
-      throw new Error('Only paths under /Volumes can be ejected')
+    if (!(await browsableVolumes()).includes(volumePath)) {
+      throw new Error("This isn't a disk you can eject")
+    }
+    const [target, boot] = await Promise.all([wholeDisk(volumePath), wholeDisk('/')])
+    if (target && target === boot) {
+      throw new Error('It is part of your startup disk')
     }
     await new Promise<void>((resolve, reject) => {
       execFile('/usr/sbin/diskutil', ['eject', volumePath], (err, _stdout, stderr) => {
@@ -856,4 +879,34 @@ export function registerFsHandlers() {
       })
     })
   })
+}
+
+function runText(cmd: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, (err, stdout) => (err ? reject(err) : resolve(stdout)))
+  })
+}
+
+/** Mount points under /Volumes that Finder would show (no `nobrowse`). */
+async function browsableVolumes(): Promise<string[]> {
+  const out = await runText('/sbin/mount', [])
+  const vols: string[] = []
+  for (const line of out.split('\n')) {
+    const m = /^.+? on (\/Volumes\/.+) \(([^)]*)\)$/.exec(line)
+    if (!m) continue
+    if (m[2].split(',').some((f) => f.trim() === 'nobrowse')) continue
+    vols.push(m[1])
+  }
+  return vols.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+}
+
+/** The whole disk a path lives on ("disk3"), or null when diskutil can't
+ *  say (network shares). */
+async function wholeDisk(p: string): Promise<string | null> {
+  try {
+    const plist = await runText('/usr/sbin/diskutil', ['info', '-plist', p])
+    return /<key>ParentWholeDisk<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1] ?? null
+  } catch {
+    return null
+  }
 }

@@ -7,16 +7,28 @@ import { usePinnedStore } from '../../store/pinnedStore'
 import { useRecentFoldersStore } from '../../store/recentFoldersStore'
 import { smartFolderPath, useSmartFoldersStore } from '../../store/smartFoldersStore'
 import { useSettingsStore, useAllTagDefs, isSidebarItemHidden, isSidebarTagHidden, type SidebarItemId } from '../../store/settingsStore'
-import { SidebarIcon, SIDEBAR_ACCENT, type SidebarIconName } from './SidebarIcon'
+import { Icon, type IconName } from '../Icon'
+import { toastError } from '../../lib/toast'
+import { Dialog } from '../Dialog'
+import { BUTTON, DANGER_FILL_BUTTON } from '../button-classes'
 import { DiskUsage } from './DiskUsage'
-import { FileIcon } from '../FileIcon'
 import { ICloudOffModal } from '../ICloudOffModal'
 
-type Item = { label: string; path: string; icon: SidebarIconName }
+type Item = { label: string; path: string; icon: IconName; id: SidebarItemId }
 
-const ITEM_BASE = 'flex w-full items-center gap-2.5 rounded-md text-[13px] transition-all text-left font-[500]'
-const ITEM_ACTIVE = 'sidebar-active'
-const ITEM_IDLE = '[color:#C4CDD6] sidebar-idle-text hover:bg-surface-2'
+/* The sidebar copies the Settings nav column (STYLEGUIDE.md › Sidebar): a
+   list of pages, 32px rows gap-1, a 16px icon and the name at the Control
+   rank; the current place bg-accent text-on-accent. */
+const ROW = 'group/row relative flex w-full h-8 items-center gap-2 px-2.5 rounded-lg text-xs font-medium text-left'
+const ROW_ACTIVE = 'bg-accent text-on-accent'
+const ROW_IDLE = 'text-fg-secondary hover:bg-toolbar-hover hover:text-fg'
+/** A row's own action (Eject, Remove): a bare 24px button, hidden until the
+ *  row is under the pointer (shown at once, no fade). */
+const ROW_ACTION = 'invisible group-hover/row:visible w-6 h-6 -mr-1.5 inline-flex items-center justify-center rounded-md flex-shrink-0'
+/** Empty Trash on the Trash row: shown at all times, the icon one step
+ *  lighter than the row's text until the pointer is on it; no fill
+ *  (Jasper, 2026-12-03). */
+const ROW_ACTION_SHOWN = 'w-6 h-6 -mr-1.5 inline-flex items-center justify-center flex-shrink-0'
 
 export function Sidebar() {
   const { activePaneId, panes, navigateTo, setTagFilter } = usePaneStore()
@@ -33,6 +45,23 @@ export function Sidebar() {
   const removeSmart = useSmartFoldersStore((s) => s.remove)
   const [trashPath, setTrashPath] = useState<string>('')
   const [showICloudOff, setShowICloudOff] = useState(false)
+  const [confirmEmpty, setConfirmEmpty] = useState(false)
+  // Empty Trash is off while the Trash is empty (Jasper, 2026-12-03). Kept
+  // current by a watch on the Trash folder, plus a re-check on focus.
+  const [trashFull, setTrashFull] = useState(true)
+  useEffect(() => {
+    if (!trashPath) return
+    const check = () => { window.fs.trashHasItems().then((v) => setTrashFull(v ?? true)) }
+    check()
+    window.fs.watchStart(trashPath)
+    const off = window.fs.onWatchEvent((evt) => { if (evt.dirPath === trashPath) check() })
+    window.addEventListener('focus', check)
+    return () => {
+      window.fs.watchStop(trashPath)
+      off()
+      window.removeEventListener('focus', check)
+    }
+  }, [trashPath])
   const sidebarItems = useSettingsStore((s) => s.sidebarItems)
   const sidebarTags = useSettingsStore((s) => s.sidebarTags)
   const allTagDefs = useAllTagDefs()
@@ -43,8 +72,10 @@ export function Sidebar() {
   useEffect(() => {
     if (!paths) return
     const refresh = () => {
-      window.fs.readdirsOnly(paths.volumes)
-        .then((entries) => setVolumes(entries.map((e: { path: string }) => e.path)))
+      // Only the disks Finder shows; hidden system volumes (Recovery) and
+      // the Macintosh HD link stay out (Jasper, 2026-12-03).
+      window.fs.listVolumes()
+        .then(setVolumes)
         .catch(() => setVolumes([]))
     }
     refresh()
@@ -64,43 +95,35 @@ export function Sidebar() {
     }
   }, [paths])
 
-  if (!paths) return (
-    <div style={{ padding: '20px 14px' }} className="text-xs text-muted-foreground">Loading…</div>
-  )
+  // Blank while the paths load (a few milliseconds), no "Loading…".
+  if (!paths) return null
 
   const homeName = paths.home.split('/').pop() || 'Home'
 
   const favorites: Item[] = [
-    { label: 'Desktop',      path: paths.desktop,      icon: 'desktop' },
-    { label: 'Documents',    path: paths.documents,    icon: 'documents' },
-    { label: 'Downloads',    path: paths.downloads,    icon: 'downloads' },
-    { label: 'Movies',       path: paths.movies,       icon: 'movies' },
-    { label: 'Music',        path: paths.music,        icon: 'music' },
-    { label: 'Pictures',     path: paths.pictures,     icon: 'pictures' },
-    { label: homeName,       path: paths.home,         icon: 'home' },
+    { label: 'Desktop',      path: paths.desktop,      icon: 'desktop',   id: 'desktop' },
+    { label: 'Documents',    path: paths.documents,    icon: 'documents', id: 'documents' },
+    { label: 'Downloads',    path: paths.downloads,    icon: 'downloads', id: 'downloads' },
+    { label: 'Movies',       path: paths.movies,       icon: 'movies',    id: 'movies' },
+    { label: 'Music',        path: paths.music,        icon: 'music',     id: 'music' },
+    { label: 'Pictures',     path: paths.pictures,     icon: 'pictures',  id: 'pictures' },
+    { label: homeName,       path: paths.home,         icon: 'home',      id: 'home' },
   ]
 
-  type Location = Item & { ejectable?: boolean; ejectJoke?: boolean }
+  type Location = { label: string; path: string; icon: IconName; ejectable?: boolean; emptiable?: boolean }
   const locations: Location[] = [
-    ...(showItem('harddisks') ? [{ label: 'Macintosh HD', path: paths.root, icon: 'drive' as SidebarIconName, ejectJoke: true }] : []),
-    ...(showItem('externalDisks') ? volumes.map((v) => ({ label: v.split('/').pop() || v, path: v, icon: 'drive' as SidebarIconName, ejectable: true })) : []),
-    ...(showItem('icloud') ? [{ label: 'iCloud Drive', path: paths.icloud, icon: 'icloud' as SidebarIconName }] : []),
-    ...(showItem('trash') && trashPath ? [{ label: 'Trash', path: trashPath, icon: 'recents' as SidebarIconName }] : []),
+    ...(showItem('harddisks') ? [{ label: 'Macintosh HD', path: paths.root, icon: 'drive' as IconName }] : []),
+    ...(showItem('externalDisks') ? volumes.map((v) => ({ label: v.split('/').pop() || v, path: v, icon: 'drive' as IconName, ejectable: true })) : []),
+    ...(showItem('icloud') ? [{ label: 'iCloud Drive', path: paths.icloud, icon: 'icloud' as IconName }] : []),
+    ...(showItem('trash') && trashPath ? [{ label: 'Trash', path: trashPath, icon: 'trash' as IconName, emptiable: true }] : []),
   ]
 
-  const JOKES = [
-    "Nice try. Ejecting your boot drive would brick your Mac — and I like you too much for that.",
-    "Eject Macintosh HD? Bold move. Sadly, the laws of physics (and macOS) disagree.",
-    "If I ejected this, the rest of your computer would file a missing persons report.",
-    "That's the drive you live on. Maybe try a coffee break instead?",
-    "Sure, let me just yank the floor out from under us. … On second thought, no.",
-    "Ejecting the system disk is a one-way trip. Refunds not available.",
-    "OK, ejecting now. The moment you close this message, you and I will never see each other again. Sure you want to say goodbye? 👋",
-    "Confirmed. Ejecting in 3… 2… psych! I could never do that to you. We're besties. 💙",
-    "Eject Macintosh HD? I'd love to, but my therapist says I should stop self-destructing. 🛋️",
-    "Beep boop. Self-preservation protocol engaged. Try ejecting something less, you know, alive.",
-    "Plot twist: this drive is also where I live. Let's not evict each other today, yeah? 🏠",
-  ]
+  // Empty Trash lives on the Trash row, not the top bar (Jasper, 2026-12-03).
+  // The open Trash listing refreshes through its folder watch.
+  async function emptyTrash() {
+    setConfirmEmpty(false)
+    try { await window.fs.emptyTrash(); setTrashFull(false) } catch (e) { toastError("Couldn't empty Trash", e) }
+  }
 
   async function handleEject(volumePath: string) {
     try {
@@ -111,12 +134,8 @@ export function Sidebar() {
       }
       setVolumes((vs) => vs.filter((v) => v !== volumePath))
     } catch (err) {
-      alert(`Couldn't eject: ${err instanceof Error ? err.message : String(err)}`)
+      toastError(`Couldn't eject ${volumePath.split('/').pop() || volumePath}`, err)
     }
-  }
-
-  function handleEjectJoke() {
-    alert(JOKES[Math.floor(Math.random() * JOKES.length)])
   }
 
   const tagCounts: Record<string, number> = {}
@@ -131,261 +150,207 @@ export function Sidebar() {
     setCollapsed((c) => ({ ...c, [key]: !c[key] }))
   }
 
-  const navigate = (p: string) => { setTagFilter(activePaneId, null); navigateTo(activePaneId, p) }
-  const navigateLocation = async (item: Item) => {
+  // ⌘-click opens the place in a new tab, like Finder (Jasper, 2026-12-03).
+  const navigate = (p: string, e?: { metaKey: boolean }) => {
+    if (e?.metaKey) { usePaneStore.getState().newTab(activePaneId, p); return }
+    setTagFilter(activePaneId, null)
+    navigateTo(activePaneId, p)
+  }
+  const navigateLocation = async (item: { path: string; icon: IconName }, e?: { metaKey: boolean }) => {
     // iCloud Drive may not exist if the user hasn't enabled it. Match Finder
     // and surface the sign-in prompt rather than letting readdir ENOENT through.
     if (item.icon === 'icloud') {
       const exists = await window.fs.exists(item.path).catch(() => false)
       if (!exists) { setShowICloudOff(true); return }
     }
-    navigate(item.path)
+    navigate(item.path, e)
   }
   const activeNav = tagFilter ? '' : currentPath
 
 
   return (
-    <div className="h-full flex flex-col select-none">
-    <div
-      className="flex-1 min-h-0 overflow-y-auto scrollbar-thin"
-      style={{ padding: '10px 12px 12px 12px' }}
-    >
+    <div className="h-full flex flex-col">
+      <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-4">
 
-      {/* FAVORITES */}
-      <Group title="Favorites" collapsed={!!collapsed.Favorites} onToggle={() => toggle('Favorites')}>
-        {hasRecents && showItem('recents') && (() => {
-          const active = activeNav === RECENTS_PATH
-          return (
-            <button
-              onClick={() => navigate(RECENTS_PATH)}
-              style={{ padding: '7px 9px' }}
-              className={`${ITEM_BASE} ${active ? ITEM_ACTIVE : ITEM_IDLE}`}
-            >
-              <SidebarIcon name="recents" className={`h-[18px] w-[18px] ${active ? '[color:#2177FF]' : SIDEBAR_ACCENT.recents}`} />
-              <span className="flex-1 truncate">Recents</span>
-            </button>
-          )
-        })()}
-        {favorites.filter((item) => showItem(item.icon as SidebarItemId)).map((item) => {
-          const active = activeNav === item.path
-          return (
-            <button
-              key={item.path}
-              onClick={() => navigate(item.path)}
-              style={{ padding: '7px 9px' }}
-              className={`${ITEM_BASE} ${active ? ITEM_ACTIVE : ITEM_IDLE}`}
-            >
-              <SidebarIcon name={item.icon} className={`h-[18px] w-[18px] ${active ? '[color:#2177FF]' : SIDEBAR_ACCENT[item.icon]}`} />
-              <span className="flex-1 truncate">{item.label}</span>
-            </button>
-          )
-        })}
-      </Group>
-
-      {/* PINNED */}
-      {pinned.length > 0 && (
-        <Group title="Pinned" collapsed={!!collapsed.Pinned} onToggle={() => toggle('Pinned')}>
-          {pinned.map((item) => {
-            const active = activeNav === item.path
-            return (
-              <div key={item.path} className="group/pin flex items-center">
-                <button
-                  onClick={() => navigate(item.path)}
-                  style={{ padding: '7px 9px' }}
-                  className={`${ITEM_BASE} flex-1 ${active ? ITEM_ACTIVE : ITEM_IDLE}`}
-                >
-                  <SidebarIcon name="pin" className={`h-[18px] w-[18px] ${active ? '[color:#2177FF]' : SIDEBAR_ACCENT.pin}`} />
-                  <span className="flex-1 truncate">{item.label}</span>
-                </button>
-                <button
-                  onClick={() => removePin(item.path)}
-                  className="shrink-0 opacity-0 group-hover/pin:opacity-100 transition-opacity p-1 text-muted-foreground/60 hover:text-foreground rounded"
-                  title="Remove pin"
-                >
-                  <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-                </button>
-              </div>
-            )
-          })}
+        <Group title="Favorites" collapsed={!!collapsed.Favorites} onToggle={() => toggle('Favorites')}>
+          {hasRecents && showItem('recents') && (
+            <NavRow path={RECENTS_PATH} icon="recents" label="Recents" active={activeNav === RECENTS_PATH} onClick={(e) => navigate(RECENTS_PATH, e)} />
+          )}
+          {favorites.filter((item) => showItem(item.id)).map((item) => (
+            <NavRow key={item.path} path={item.path} icon={item.icon} label={item.label} active={activeNav === item.path} onClick={(e) => navigate(item.path, e)} />
+          ))}
         </Group>
-      )}
 
-      {/* SMART FOLDERS */}
-      {smartFolders.length > 0 && (
-        <Group title="Smart Folders" collapsed={!!collapsed.SmartFolders} onToggle={() => toggle('SmartFolders')}>
-          {smartFolders.map((sf) => {
-            const sfPath = smartFolderPath(sf.id)
-            const active = activeNav === sfPath
-            return (
-              <div key={sf.id} className="group/sf flex items-center">
-                <button
-                  onClick={() => navigate(sfPath)}
-                  style={{ padding: '7px 9px' }}
-                  className={`${ITEM_BASE} flex-1 ${active ? ITEM_ACTIVE : ITEM_IDLE}`}
-                  title={`${sf.mode}: "${sf.query}" in ${sf.scope}`}
-                >
-                  <svg className={`h-[18px] w-[18px] ${active ? '[color:#2177FF]' : '[color:#7B8794]'}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-                  <span className="flex-1 truncate">{sf.name}</span>
-                </button>
-                <button
-                  onClick={() => removeSmart(sf.id)}
-                  className="shrink-0 opacity-0 group-hover/sf:opacity-100 transition-opacity p-1 text-muted-foreground/60 hover:text-foreground rounded"
-                  title="Remove smart folder"
-                >
-                  <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-                </button>
-              </div>
-            )
-          })}
-        </Group>
-      )}
+        {pinned.length > 0 && (
+          <Group title="Pinned" collapsed={!!collapsed.Pinned} onToggle={() => toggle('Pinned')}>
+            {pinned.map((item) => {
+              const active = activeNav === item.path
+              return (
+                <div key={item.path} className={`${ROW} ${active ? ROW_ACTIVE : ROW_IDLE}`}>
+                  <button onClick={(e) => navigate(item.path, e)} className="flex flex-1 min-w-0 h-full items-center gap-2 text-left">
+                    <Icon name="pin" className="text-[16px]" />
+                    <span className="flex-1 truncate">{item.label}</span>
+                  </button>
+                  <button onClick={() => removePin(item.path)} className={`${ROW_ACTION} ${active ? '' : 'hover:text-fg'}`} data-tip="Unpin" aria-label={`Unpin ${item.label}`}>
+                    <Icon name="close" className="text-[14px]" />
+                  </button>
+                </div>
+              )
+            })}
+          </Group>
+        )}
 
-      {/* RECENT FOLDERS */}
-      {recentFolders.length > 0 && (
-        <Group title="Recent Folders" collapsed={!!collapsed.RecentFolders} onToggle={() => toggle('RecentFolders')}>
-          {recentFolders.map((item) => {
-            const active = activeNav === item.path
-            return (
-              <button
-                key={item.path}
-                onClick={() => navigate(item.path)}
-                style={{ padding: '7px 9px' }}
-                className={`${ITEM_BASE} ${active ? ITEM_ACTIVE : ITEM_IDLE}`}
-              >
-                <SidebarIcon name="recent-folder" className={`h-[18px] w-[18px] ${active ? '[color:#2177FF]' : SIDEBAR_ACCENT['recent-folder']}`} />
-                <span className="flex-1 truncate">{item.name}</span>
-              </button>
-            )
-          })}
-        </Group>
-      )}
+        {smartFolders.length > 0 && (
+          <Group title="Smart folders" collapsed={!!collapsed.SmartFolders} onToggle={() => toggle('SmartFolders')}>
+            {smartFolders.map((sf) => {
+              const sfPath = smartFolderPath(sf.id)
+              const active = activeNav === sfPath
+              return (
+                <div key={sf.id} className={`${ROW} ${active ? ROW_ACTIVE : ROW_IDLE}`}>
+                  <button
+                    onClick={(e) => navigate(sfPath, e)}
+                    className="flex flex-1 min-w-0 h-full items-center gap-2 text-left"
+                    aria-label={`${sf.name}, ${sf.mode} "${sf.query}" in ${sf.scope}`}
+                  >
+                    <Icon name="smart_folder" className="text-[16px]" />
+                    <span className="flex-1 truncate">{sf.name}</span>
+                  </button>
+                  <button onClick={() => { removeSmart(sf.id); usePaneStore.getState().closeTabsAt(smartFolderPath(sf.id), paths.home) }} className={`${ROW_ACTION} ${active ? '' : 'hover:text-fg'}`} data-tip="Remove" aria-label={`Remove smart folder ${sf.name}`}>
+                    <Icon name="close" className="text-[14px]" />
+                  </button>
+                </div>
+              )
+            })}
+          </Group>
+        )}
 
-      {/* LOCATIONS */}
-      {locations.length > 0 && (
-      <Group title="Locations" collapsed={!!collapsed.Locations} onToggle={() => toggle('Locations')}>
-        {locations.map((item) => {
-          const active = activeNav === item.path
-          return (
-            <div
-              key={item.path}
-              className={`group relative flex items-center ${ITEM_BASE} ${active ? ITEM_ACTIVE : ITEM_IDLE}`}
-              style={{ padding: '7px 9px' }}
-            >
-              <button onClick={() => navigateLocation(item)} className="flex flex-1 items-center gap-2.5 min-w-0 text-left">
-                <SidebarIcon name={item.icon} className={`h-[18px] w-[18px] shrink-0 ${active ? '[color:#2177FF]' : SIDEBAR_ACCENT[item.icon]}`} />
-                <span className="flex-1 truncate">{item.label}</span>
-              </button>
-              {item.ejectable && (
-                <button
-                  onClick={(e) => { e.stopPropagation(); handleEject(item.path) }}
-                  title={`Eject ${item.label}`}
-                  className="ml-1 opacity-0 group-hover:opacity-100 transition-opacity rounded p-0.5 hover:bg-surface-2 text-muted-foreground hover:text-foreground"
-                >
-                  <EjectIcon />
-                </button>
-              )}
-              {item.ejectJoke && (
-                <button
-                  onClick={(e) => { e.stopPropagation(); handleEjectJoke() }}
-                  title="Eject Macintosh HD?"
-                  className="ml-1 opacity-0 group-hover:opacity-100 transition-opacity rounded p-0.5 hover:bg-surface-2 text-muted-foreground hover:text-foreground"
-                >
-                  <EjectIcon />
-                </button>
-              )}
-            </div>
-          )
-        })}
-      </Group>
-      )}
+        {recentFolders.length > 0 && (
+          <Group title="Recent folders" collapsed={!!collapsed.RecentFolders} onToggle={() => toggle('RecentFolders')}>
+            {recentFolders.map((item) => (
+              <NavRow key={item.path} path={item.path} icon="recent_folder" label={item.name} active={activeNav === item.path} onClick={(e) => navigate(item.path, e)} />
+            ))}
+          </Group>
+        )}
 
-      {/* TAGS */}
-      {hasAnyTags && visibleTags.length > 0 && (
-        <Group title="Tags" collapsed={!!collapsed.Tags} onToggle={() => toggle('Tags')}>
-          {visibleTags.map(({ name, label, hex }) => {
-            const active = parseTagColor(currentPath) === name
-            return (
-              <button
-                key={name}
-                onClick={() => { setTagFilter(activePaneId, null); navigateTo(activePaneId, tagPath(name)) }}
-                style={{ padding: '7px 9px' }}
-                className={`${ITEM_BASE} ${active ? ITEM_ACTIVE : ITEM_IDLE}`}
-              >
-                <span
-                  className="h-[16px] w-[16px] rounded-full flex-shrink-0"
-                  style={{ backgroundColor: hex, boxShadow: 'inset 0 0 0 0.5px hsl(0 0% 0% / 0.25)' }}
-                />
-                <span className="flex-1 truncate">{label}</span>
-                <span className="text-[11px] text-muted-foreground tabular-nums">{tagCounts[name]}</span>
-              </button>
-            )
-          })}
-        </Group>
-      )}
-    </div>
+        {locations.length > 0 && (
+          <Group title="Locations" collapsed={!!collapsed.Locations} onToggle={() => toggle('Locations')}>
+            {locations.map((item) => {
+              const active = activeNav === item.path
+              return (
+                <div key={item.path} className={`${ROW} ${active ? ROW_ACTIVE : ROW_IDLE}`}>
+                  <button onClick={(e) => navigateLocation(item, e)} className="flex flex-1 min-w-0 h-full items-center gap-2 text-left">
+                    <Icon name={item.icon} className="text-[16px]" />
+                    <span className="flex-1 truncate">{item.label}</span>
+                  </button>
+                  {item.ejectable && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); handleEject(item.path) }}
+                      className={`${ROW_ACTION} ${active ? '' : 'hover:text-fg'}`}
+                      data-tip="Eject"
+                      aria-label={`Eject ${item.label}`}
+                    >
+                      <Icon name="eject" className="text-[14px]" />
+                    </button>
+                  )}
+                  {item.emptiable && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setConfirmEmpty(true) }}
+                      disabled={!trashFull}
+                      className={`${ROW_ACTION_SHOWN} ${active ? 'text-on-accent/70 enabled:hover:text-on-accent disabled:text-on-accent/40' : 'text-fg-secondary enabled:hover:text-fg disabled:text-fg-disabled'}`}
+                      data-tip={trashFull ? 'Empty Trash' : 'Trash is empty'}
+                      aria-label="Empty Trash"
+                    >
+                      <Icon name="empty_trash" className="text-[14px]" />
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </Group>
+        )}
 
-      {/* Disk usage pinned to bottom */}
-      <div className="shrink-0 border-t border-border/40" style={{ padding: '10px 12px' }}>
+        {hasAnyTags && visibleTags.length > 0 && (
+          <Group title="Tags" collapsed={!!collapsed.Tags} onToggle={() => toggle('Tags')}>
+            {visibleTags.map(({ name, label, hex }) => {
+              const active = parseTagColor(currentPath) === name
+              return (
+                <div key={name} className={`${ROW} ${active ? ROW_ACTIVE : ROW_IDLE}`}>
+                  <button
+                    onClick={(e) => navigate(tagPath(name), e)}
+                    className="flex flex-1 min-w-0 h-full items-center gap-2 text-left"
+                  >
+                    {/* The tag's own colour: content, the user's label. A
+                        14px dot in the 16px icon slot. */}
+                    <span className="w-4 h-4 flex items-center justify-center flex-shrink-0">
+                      <span className="w-3.5 h-3.5 rounded-full ring-1 ring-inset ring-line" style={{ backgroundColor: hex }} />
+                    </span>
+                    <span className="flex-1 truncate">{label}</span>
+                    <span className={`tabular-nums ${active ? '' : 'text-fg-tertiary'}`}>{tagCounts[name]}</span>
+                  </button>
+                </div>
+              )
+            })}
+          </Group>
+        )}
+      </div>
+
+      <div className="flex-shrink-0 px-2.5 pb-2.5">
         <DiskUsage label="Macintosh HD" path={paths.root} />
       </div>
       {showICloudOff && <ICloudOffModal onClose={() => setShowICloudOff(false)} />}
-    </div>
-  )
-}
-
-function Group({ title, collapsed, onToggle, action, children }: {
-  title: string
-  collapsed: boolean
-  onToggle: () => void
-  action?: React.ReactNode
-  children: React.ReactNode
-}) {
-  return (
-    <div style={{ marginBottom: 20 }}>
-      <button
-        onClick={onToggle}
-        className="flex w-full items-center gap-1 text-[11px] font-bold uppercase tracking-[0.06em] text-muted-foreground/60 hover:text-foreground transition-colors"
-        style={{ padding: '2px 4px', marginBottom: 4 }}
-      >
-        <svg
-          className={`h-3 w-3 transition-transform ${collapsed ? '-rotate-90' : ''}`}
-          viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
-          strokeLinecap="round" strokeLinejoin="round"
-        >
-          <path d="m6 9 6 6 6-6" />
-        </svg>
-        <span className="flex-1 text-left">{title}</span>
-        {action}
-      </button>
-
-      {!collapsed && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, paddingTop: 2 }}>
-          {children}
-        </div>
+      {confirmEmpty && (
+        <Dialog
+          title="Empty the Trash?"
+          body="This deletes everything in the Trash for good. You can't undo it."
+          onCancel={() => setConfirmEmpty(false)}
+          buttons={<>
+            <button onClick={() => setConfirmEmpty(false)} className={BUTTON}>Cancel</button>
+            <button onClick={emptyTrash} className={DANGER_FILL_BUTTON}>Empty Trash</button>
+          </>}
+        />
       )}
     </div>
   )
 }
 
-function EjectIcon() {
+/** A place in the sidebar: one 32px row of the list of pages. */
+function NavRow({ icon, label, onClick, active }: {
+  path?: string; icon: IconName; label: string; onClick: (e: React.MouseEvent) => void; active: boolean
+}) {
   return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 4l8 12H4z" />
-      <line x1="4" y1="20" x2="20" y2="20" />
-    </svg>
+    <div className={`${ROW} ${active ? ROW_ACTIVE : ROW_IDLE}`}>
+      <button
+        onClick={onClick}
+        className="flex flex-1 min-w-0 h-full items-center gap-2 text-left"
+        aria-current={active ? 'page' : undefined}
+      >
+        <Icon name={icon} className="text-[16px]" />
+        <span className="flex-1 truncate">{label}</span>
+      </button>
+    </div>
   )
 }
 
-function AllTagsIcon() {
-  const colors = ['var(--tag-red)', 'var(--tag-green)', 'var(--tag-blue)', 'var(--tag-purple)']
+/** A group of rows under a fold (Nova › Settings › Folds): the caption is
+ *  a button at the Control rank with a 14px chevron, right closed, down
+ *  open. */
+function Group({ title, collapsed, onToggle, children }: {
+  title: string
+  collapsed: boolean
+  onToggle: () => void
+  children: React.ReactNode
+}) {
   return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" className="flex-shrink-0">
-      {colors.map((c, i) => {
-        const angle = (i / colors.length) * Math.PI * 2 - Math.PI / 2
-        const cx = 9 + Math.cos(angle) * 4.5
-        const cy = 9 + Math.sin(angle) * 4.5
-        return <circle key={i} cx={cx} cy={cy} r={4} fill={c} />
-      })}
-    </svg>
+    <div>
+      <button
+        onClick={onToggle}
+        aria-expanded={!collapsed}
+        className="flex h-6 items-center gap-1 px-1 mb-1 text-xs font-medium text-fg-secondary hover:text-fg"
+      >
+        <Icon name={collapsed ? 'chevron_right' : 'chevron_down'} className="text-[14px]" />
+        {title}
+      </button>
+      {!collapsed && <div className="flex flex-col gap-1">{children}</div>}
+    </div>
   )
 }

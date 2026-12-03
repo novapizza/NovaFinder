@@ -28,36 +28,17 @@ const ICONS: Record<IconName, (p: IconProps) => JSX.Element> = {
   file: Document,
 }
 
+/* File-type icons are content colours, drawn flat: solid shapes, no
+   gradients or highlights (STYLEGUIDE.md › Differs). One set for both
+   themes; the folder blue is the file's colour, not the accent. */
+
 function Folder({ size }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-        <linearGradient id="ndFolderTab" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="var(--folder-tab-top)" />
-          <stop offset="1" stopColor="var(--folder-tab-bot)" />
-        </linearGradient>
-        <linearGradient id="ndFolderBody" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="var(--folder-body-top)" />
-          <stop offset="0.45" stopColor="var(--folder-body-mid)" />
-          <stop offset="1" stopColor="var(--folder-body-bot)" />
-        </linearGradient>
-      </defs>
       {/* back tab */}
-      <path
-        d="M3 7.5a2 2 0 0 1 2-2h7.5l2.2 2.2h12.3a2 2 0 0 1 2 2v14.3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7.5z"
-        fill="url(#ndFolderTab)"
-        stroke="var(--folder-stroke)"
-        strokeWidth="0.5"
-      />
+      <path d="M3 7.5a2 2 0 0 1 2-2h7.5l2.2 2.2h12.3a2 2 0 0 1 2 2v14.3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7.5z" fill="#1E6FE8" />
       {/* front flap */}
-      <path
-        d="M3 12a2 2 0 0 1 2-2h22a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V12z"
-        fill="url(#ndFolderBody)"
-        stroke="var(--folder-stroke)"
-        strokeWidth="0.5"
-      />
-      {/* subtle top highlight */}
-      <path d="M5 10.5h22a2 2 0 0 1 2 2V13H3v-0.5a2 2 0 0 1 2-2z" fill="#ffffff" opacity="0.25" />
+      <path d="M3 12a2 2 0 0 1 2-2h22a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V12z" fill="#3688FF" />
     </svg>
   )
 }
@@ -66,13 +47,7 @@ function Document({ size, ext }: IconProps) {
   const tagColor = '#7F7F7F'
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-        <linearGradient id="ndDocBody" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#ffffff" />
-          <stop offset="1" stopColor="#EDEDED" />
-        </linearGradient>
-      </defs>
-      <path d="M7 3a2 2 0 0 1 2-2h11.5L27 7.5V27a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V3z" fill="url(#ndDocBody)" stroke="#BFBFBF" strokeWidth="0.5" />
+      <path d="M7 3a2 2 0 0 1 2-2h11.5L27 7.5V27a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V3z" fill="#ffffff" stroke="#BFBFBF" strokeWidth="0.5" />
       <path d="M20.5 1v6H27z" fill="#D4D4D4" />
       <g stroke="#C0C0C0" strokeWidth="1" strokeLinecap="round">
         <line x1="11" y1="14" x2="23" y2="14" />
@@ -134,13 +109,6 @@ function Music({ size }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
       <circle cx="16" cy="16" r="12.5" fill="#F5637A" />
-      <circle cx="16" cy="16" r="12.5" fill="url(#ndMusicGrad)" />
-      <defs>
-        <radialGradient id="ndMusicGrad" cx="0.3" cy="0.3" r="0.9">
-          <stop offset="0" stopColor="#FE9BA9" />
-          <stop offset="1" stopColor="#E14660" />
-        </radialGradient>
-      </defs>
       <path d="M13 10l9-2v10.5a2.5 2.5 0 1 1-1.5-2.3V11l-6 1.3v7.2a2.5 2.5 0 1 1-1.5-2.3V10z" fill="#ffffff" />
     </svg>
   )

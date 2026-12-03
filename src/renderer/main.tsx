@@ -1,5 +1,12 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+// Manrope, self-hosted (Nova › Type), weights 300 to 800.
+import '@fontsource/manrope/latin-300.css'
+import '@fontsource/manrope/latin-400.css'
+import '@fontsource/manrope/latin-500.css'
+import '@fontsource/manrope/latin-600.css'
+import '@fontsource/manrope/latin-700.css'
+import '@fontsource/manrope/latin-800.css'
 import './index.css'
 import App from './App'
 import { usePaneStore } from './store/paneStore'
@@ -19,6 +26,9 @@ import { useSearchStore } from './store/searchStore'
   }),
   getSearch: () => useSearchStore.getState(),
 }
+
+// TooltipLayer reads Cmd from html.mac (Lumia's convention).
+if (navigator.platform.startsWith('Mac')) document.documentElement.classList.add('mac')
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

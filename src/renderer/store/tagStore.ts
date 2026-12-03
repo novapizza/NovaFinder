@@ -31,6 +31,12 @@ export const TAG_COLORS: { name: TagColor; hex: string; label: string }[] = [
   { name: 'gray',   hex: '#B0B0B0', label: 'Gray' },
 ]
 
+/** The colour for a tag id with no definition left (a deleted custom tag
+ *  still on a file): its built-in colour, else the built-in gray. */
+export function fallbackTagHex(id: TagColor): string {
+  return TAG_COLORS.find((t) => t.name === id)?.hex ?? '#B0B0B0'
+}
+
 type State = {
   map: Record<string, TagColor[]>
   loaded: boolean

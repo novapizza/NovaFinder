@@ -1,4 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Icon } from '../Icon'
+import { BUTTON } from '../button-classes'
+import { MessageBox } from '../MessageBox'
+import { toast, toastError } from '../../lib/toast'
+import { CantPreview } from './PreviewStates'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
@@ -37,18 +42,22 @@ const MARKDOWN_COMPONENTS = {
 
 function DiagramBlock({ code }: { code: string }) {
   const [error, setError] = useState<string | null>(null)
-  const isDark = document.documentElement.classList.contains('dark')
+  const isDark = !document.documentElement.classList.contains('light')
 
   if (error) {
     return (
-      <div className="my-3 p-2 rounded border border-destructive/40 bg-destructive/10 text-destructive text-xs font-mono">
-        Diagram error: {error}
+      <div className="my-3">
+        <MessageBox kind="error" message="Couldn't draw diagram" detail={error} />
       </div>
     )
   }
   return (
     <div className="my-3 flex justify-center overflow-x-auto">
-      <Suspense fallback={<div className="text-xs text-muted-foreground">Rendering diagram…</div>}>
+      <Suspense fallback={
+        <span className="flex items-center gap-2 text-xs font-medium text-fg-secondary">
+          <Icon name="spinner" className="text-[16px] text-fg-tertiary animate-spin" />Drawing diagram…
+        </span>
+      }>
         <DiagramRenderer source={code} dark={isDark} onError={(e) => setError(String(e))} />
       </Suspense>
     </div>
@@ -58,7 +67,6 @@ function DiagramBlock({ code }: { code: string }) {
 export function MarkdownPreview({ filePath }: Props) {
   const [text, setText] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [copied, setCopied] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
 
@@ -93,16 +101,16 @@ export function MarkdownPreview({ filePath }: Props) {
       } else {
         await navigator.clipboard.writeText(source)
       }
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      /* clipboard unavailable */
+      toast('Markdown copied')
+    } catch (e) {
+      toastError("Couldn't copy Markdown", e)
     }
   }
 
   const content = useMemo(() => {
-    if (loading) return <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">Loading…</div>
-    if (text === null) return <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">Cannot preview</div>
+    // A quick read shows nothing while it loads.
+    if (loading) return null
+    if (text === null) return <CantPreview />
     return (
       <div ref={bodyRef} className="md-body">
         <ReactMarkdown
@@ -117,29 +125,30 @@ export function MarkdownPreview({ filePath }: Props) {
   }, [loading, text])
 
   const toolbar = (
-    <div className="flex items-center justify-end gap-1 pb-1 flex-shrink-0">
+    <div className="flex items-center justify-end gap-3 pb-2.5 flex-shrink-0">
       <button
         onClick={handleCopy}
-        title="Copy as rich HTML + Markdown"
-        className="text-[11px] px-2 py-0.5 rounded border border-border/60 bg-surface-2/60 hover:bg-surface-2 text-muted-foreground hover:text-foreground transition-colors"
+        className={BUTTON}
+        aria-label="Copy as rich text and Markdown"
       >
-        {copied ? 'Copied!' : 'Copy'}
+        <Icon name="copy" className="text-[16px]" />Copy
       </button>
       <button
         onClick={() => setFullscreen((v) => !v)}
-        title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen'}
-        className="text-[11px] px-2 py-0.5 rounded border border-border/60 bg-surface-2/60 hover:bg-surface-2 text-muted-foreground hover:text-foreground transition-colors"
+        className={BUTTON}
+        data-tip={fullscreen ? 'Esc' : undefined}
+        aria-label={fullscreen ? 'Close full screen' : 'Full screen'}
       >
-        {fullscreen ? 'Exit' : 'Fullscreen'}
+        {fullscreen ? 'Close' : 'Full screen'}
       </button>
     </div>
   )
 
   if (fullscreen) {
     return (
-      <div className="fixed inset-0 z-[60] bg-background p-5 flex flex-col overflow-hidden">
+      <div className="fixed inset-0 z-[60] bg-content p-5 flex flex-col overflow-hidden">
         {toolbar}
-        <div className="flex-1 overflow-auto scrollbar-thin max-w-4xl w-full mx-auto">
+        <div className="flex-1 overflow-auto max-w-4xl w-full mx-auto">
           {content}
         </div>
       </div>
@@ -149,7 +158,7 @@ export function MarkdownPreview({ filePath }: Props) {
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
       {toolbar}
-      <div className="flex-1 overflow-auto scrollbar-thin">
+      <div className="flex-1 overflow-auto">
         {content}
       </div>
     </div>
