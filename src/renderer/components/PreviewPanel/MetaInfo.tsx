@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 import path from 'path-browserify'
-import { Lock } from 'lucide-react'
 import { formatSize, formatDate } from '../../lib/formatters'
-import { useTagStore, EMPTY_TAGS, type TagColor } from '../../store/tagStore'
+import { useTagStore, EMPTY_TAGS, fallbackTagHex, type TagColor } from '../../store/tagStore'
 import { useAllTagDefs } from '../../store/settingsStore'
 
 type Props = { filePath: string }
@@ -18,7 +17,7 @@ const KIND_LABEL: Record<string, string> = {
   jpg: 'Image', jpeg: 'Image', png: 'Image', gif: 'Image', webp: 'Image', heic: 'Image', svg: 'Image',
   mp4: 'Video', mov: 'Video', m4v: 'Video', webm: 'Video', mkv: 'Video', avi: 'Video',
   mp3: 'Audio', wav: 'Audio', flac: 'Audio', m4a: 'Audio', aac: 'Audio', ogg: 'Audio',
-  pdf: 'PDF Document',
+  pdf: 'PDF document',
   zip: 'Archive', tar: 'Archive', gz: 'Archive', rar: 'Archive', '7z': 'Archive',
   ts: 'Source code', tsx: 'Source code', js: 'Source code', jsx: 'Source code',
   py: 'Source code', go: 'Source code', rs: 'Source code', c: 'Source code',
@@ -31,7 +30,7 @@ const KIND_LABEL: Record<string, string> = {
 function kindFor(filePath: string, isDir: boolean): string {
   if (isDir) return 'Folder'
   const ext = filePath.split('.').pop()?.toLowerCase() ?? ''
-  return KIND_LABEL[ext] ?? (ext ? `${ext.toUpperCase()} File` : 'File')
+  return KIND_LABEL[ext] ?? (ext ? `${ext.toUpperCase()} file` : 'File')
 }
 
 export function MetaInfo({ filePath }: Props) {
@@ -53,30 +52,28 @@ export function MetaInfo({ filePath }: Props) {
   const kind = kindFor(filePath, meta.isDirectory)
 
   return (
-    <div className="border-t border-border/40 mt-2" style={{ padding: '12px 12px 14px' }}>
-      {/* Header */}
+    <div className="border-t border-line mt-2.5 pt-2.5 pb-3">
+      {/* The name at the Section rank, its kind at the Meta rank. */}
       <div className="text-center mb-3">
-        <div className="line-clamp-2 text-[14px] font-semibold text-foreground leading-tight">{name}</div>
-        <div className="mt-0.5 text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
-          {kind}
-        </div>
+        <div className="line-clamp-2 break-all text-sm font-semibold text-fg leading-tight">{name}</div>
+        <div className="mt-1 text-[10px] font-medium text-fg-secondary">{kind}</div>
       </div>
 
-      {/* Metadata */}
+      {/* Rows: the label at the Meta rank, the value at the List rank. */}
       <div className="space-y-1.5">
         {!meta.isDirectory && meta.size > 0 && <Meta label="Size" value={formatSize(meta.size)} />}
         <Meta label="Created" value={formatDate(meta.created)} />
         <Meta label="Modified" value={formatDate(meta.modified)} />
-        <Meta label="Where" value={dir} mono title={dir} />
+        {/* The whole path, wrapped, so nothing hides behind a tooltip. */}
+        <Meta label="Where" value={dir} wrap />
         <Meta label="Kind" value={kind} />
       </div>
 
-      {/* Tags */}
       <div className="mt-3">
-        <div className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-muted-foreground">Tags</div>
+        <div className="mb-1.5 text-xs font-medium text-fg-secondary">Tags</div>
         <div className="flex flex-wrap gap-1.5">
           {tags.length === 0 && (
-            <span className="text-[12px] text-muted-foreground/80">No tags</span>
+            <span className="text-[11px] font-medium text-fg-tertiary">No tags</span>
           )}
           {tags.map((t) => (
             <TagPill key={t} color={t} />
@@ -87,35 +84,27 @@ export function MetaInfo({ filePath }: Props) {
   )
 }
 
-function Meta({ label, value, mono, icon: Icon, title }: {
-  label: string
-  value: string
-  mono?: boolean
-  icon?: typeof Lock
-  title?: string
-}) {
+function Meta({ label, value, wrap }: { label: string; value: string; wrap?: boolean }) {
   return (
-    <div className="flex items-start justify-between gap-3 text-[12px]">
-      <span className="text-muted-foreground shrink-0">{label}</span>
-      <span
-        title={title}
-        className={`flex items-center gap-1 text-right text-foreground min-w-0 truncate ${mono ? 'font-mono text-[11px]' : ''}`}
-      >
-        {Icon && <Icon className="h-3 w-3 shrink-0" />}
-        <span className="truncate">{value}</span>
+    <div className="flex items-baseline justify-between gap-3">
+      <span className="text-[10px] font-medium text-fg-secondary shrink-0">{label}</span>
+      <span className={`text-right text-[11px] font-medium text-fg tabular-nums min-w-0 ${wrap ? 'break-all' : 'truncate'}`}>
+        {value}
       </span>
     </div>
   )
 }
 
+/** A tag: its colour as a dot (content colour), its name at the List rank,
+ *  on a pill like a status tag's. */
 function TagPill({ color }: { color: TagColor }) {
   const allTagDefs = useAllTagDefs()
   const def = allTagDefs.find((d) => d.name === color)
   return (
-    <span className="flex items-center gap-1.5 rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-foreground">
+    <span className="flex items-center gap-1.5 h-5 rounded-full bg-elevated ring-1 ring-inset ring-line px-2 text-[11px] font-medium text-fg">
       <span
-        className="h-2.5 w-2.5 rounded-full"
-        style={{ backgroundColor: def?.hex ?? `var(--tag-${color})`, boxShadow: 'inset 0 0 0 0.5px hsl(0 0% 0% / 0.25)' }}
+        className="h-2 w-2 rounded-full ring-1 ring-inset ring-line"
+        style={{ backgroundColor: def?.hex ?? fallbackTagHex(color) }}
       />
       {def?.label ?? color}
     </span>

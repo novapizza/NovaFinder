@@ -1,49 +1,42 @@
 import { useEffect, useState } from 'react'
 
-export type ThemeMode = 'system' | 'light' | 'dark'
 export type Theme = 'light' | 'dark'
 
-const STORAGE_KEY = 'nova-theme'
+/** Where the theme is saved. index.html reads it before the first paint. */
+export const THEME_KEY = 'nova-theme'
 
-function readStoredMode(): ThemeMode {
-  if (typeof window === 'undefined') return 'system'
-  const stored = localStorage.getItem(STORAGE_KEY)
-  if (stored === 'light' || stored === 'dark' || stored === 'system') return stored
-  return 'system'
+function applyTheme(theme: Theme) {
+  const root = document.documentElement
+  root.classList.toggle('light', theme === 'light')
+  root.classList.remove('dark')
+  // The native appearance (traffic lights, menus, scroll bars) follows.
+  window.fs?.setTheme?.(theme)
 }
 
-function getSystemTheme(): Theme {
-  if (typeof window === 'undefined') return 'dark'
-  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
-}
-
+/** The theme, as `html.light`. There is no System mode (like Lumia): the
+ *  first launch takes the Mac's appearance once and saves it (index.html),
+ *  and from then on the user's last pick stays. `toggle` flips dark / light
+ *  and saves it; every other window follows through the storage event. */
 export function useTheme() {
-  const [mode, setMode] = useState<ThemeMode>(readStoredMode)
-  const [systemTheme, setSystemTheme] = useState<Theme>(getSystemTheme)
+  const [theme, setTheme] = useState<Theme>(() =>
+    document.documentElement.classList.contains('light') ? 'light' : 'dark')
+
+  useEffect(() => { applyTheme(theme) }, [theme])
 
   useEffect(() => {
-    const mql = window.matchMedia('(prefers-color-scheme: light)')
-    const onChange = (e: MediaQueryListEvent) => setSystemTheme(e.matches ? 'light' : 'dark')
-    mql.addEventListener('change', onChange)
-    return () => mql.removeEventListener('change', onChange)
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== THEME_KEY) return
+      if (e.newValue === 'light' || e.newValue === 'dark') setTheme(e.newValue)
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
   }, [])
 
-  const theme: Theme = mode === 'system' ? systemTheme : mode
-
-  useEffect(() => {
-    const root = document.documentElement
-    root.classList.remove('light', 'dark')
-    root.classList.add(theme)
-    localStorage.setItem(STORAGE_KEY, mode)
-  }, [theme, mode])
-
   const toggle = () => {
-    setMode((m) => {
-      if (m === 'system') return systemTheme === 'light' ? 'dark' : 'light'
-      if (m === 'light') return 'dark'
-      return 'system'
-    })
+    const next: Theme = theme === 'dark' ? 'light' : 'dark'
+    try { localStorage.setItem(THEME_KEY, next) } catch { /* the pick still applies to this window */ }
+    setTheme(next)
   }
 
-  return { theme, mode, toggle, setMode }
+  return { theme, toggle }
 }

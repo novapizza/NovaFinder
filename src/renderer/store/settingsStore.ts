@@ -55,7 +55,7 @@ export const LIST_COL_MAX = 1200
 export const LIST_COL_GAP = 8
 
 export function listGridTemplate(w: Settings['listColumnWidths']): string {
-  return `32px ${w.name}px ${w.modified}px ${w.kind}px ${w.size}px minmax(0,1fr)`
+  return `20px ${w.name}px ${w.modified}px ${w.kind}px ${w.size}px minmax(0,1fr)`
 }
 
 const DEFAULTS: Settings = {

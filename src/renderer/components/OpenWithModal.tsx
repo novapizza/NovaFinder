@@ -1,4 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Dialog, Name } from './Dialog'
+import { Icon } from './Icon'
+import { BUTTON, TEXT_FIELD } from './button-classes'
+import { toastError } from '../lib/toast'
 
 type App = { name: string; path: string }
 
@@ -20,12 +24,6 @@ export function OpenWithModal({ filePaths, onClose }: Props) {
     return () => { cancel = true }
   }, [])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return apps
@@ -37,65 +35,73 @@ export function OpenWithModal({ filePaths, onClose }: Props) {
     : `${filePaths.length} items`
 
   async function open(appPath: string) {
-    try { await window.fs.openWith(appPath, filePaths) } catch (e) { alert(`Open failed: ${e}`) }
+    try { await window.fs.openWith(appPath, filePaths) } catch (e) { toastError("Couldn't open", e) }
     onClose()
   }
 
   async function chooseAndOpen() {
-    try { await window.fs.chooseAppAndOpen(filePaths) } catch (e) { alert(`Open failed: ${e}`) }
+    try { await window.fs.chooseAppAndOpen(filePaths) } catch (e) { toastError("Couldn't open", e) }
     onClose()
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/40"
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
+    <Dialog
+      title="Open with"
+      body={<>Pick an app for <Name>{fileLabel}</Name>.</>}
+      onCancel={onClose}
+      width={440}
+      buttons={<>
+        <button onClick={onClose} className={BUTTON}>Cancel</button>
+        <button onClick={chooseAndOpen} className={BUTTON}>Choose another app…</button>
+      </>}
     >
-      <div className="w-[440px] max-h-[70vh] flex flex-col bg-background border border-border/60 rounded-xl shadow-window overflow-hidden">
-        <div className="px-4 py-3 border-b border-border/40">
-          <div className="text-[13px] font-semibold text-foreground">Open With…</div>
-          <div className="text-[11px] text-muted-foreground truncate mt-0.5">{fileLabel}</div>
-        </div>
-        <div className="px-3 py-2 border-b border-border/40">
-          <input
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search applications…"
-            className="w-full bg-surface-2 text-foreground text-[12px] px-2.5 py-1.5 rounded-md outline-none border border-border/40 focus:border-primary/60"
-          />
-        </div>
-        <div className="flex-1 overflow-y-auto scrollbar-thin">
-          {loading && <div className="text-center text-muted-foreground text-[12px] py-8">Loading…</div>}
-          {!loading && filtered.length === 0 && (
-            <div className="text-center text-muted-foreground text-[12px] py-8">No matching apps</div>
-          )}
-          {filtered.map((a) => (
-            <button
-              key={a.path}
-              onClick={() => open(a.path)}
-              className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[12.5px] hover:bg-surface-2 text-foreground"
-            >
-              <span className="truncate">{a.name}</span>
-              <span className="ml-auto truncate text-[10.5px] text-muted-foreground">{a.path}</span>
-            </button>
-          ))}
-        </div>
-        <div className="flex items-center justify-between px-3 py-2 border-t border-border/40">
+      {/* Search field: its 16px icon 7px in, a bare × that clears it. */}
+      <div className="relative">
+        <Icon name="search" className="absolute left-[7px] top-1/2 -translate-y-1/2 text-[16px] text-fg-tertiary pointer-events-none" />
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search apps"
+          className={`${TEXT_FIELD} w-full pl-[30px] ${query ? 'pr-8' : ''}`}
+        />
+        {query && (
           <button
-            onClick={chooseAndOpen}
-            className="text-[12px] px-2.5 py-1 rounded-md bg-surface-2 hover:bg-surface-3 text-foreground border border-border/40"
+            onClick={() => setQuery('')}
+            data-tip="Clear"
+            aria-label="Clear search"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center rounded-md text-fg-secondary hover:text-fg"
           >
-            Choose Application…
+            <Icon name="close" className="text-[14px]" />
           </button>
-          <button
-            onClick={onClose}
-            className="text-[12px] px-2.5 py-1 rounded-md text-muted-foreground hover:text-foreground"
-          >
-            Cancel
-          </button>
-        </div>
+        )}
       </div>
-    </div>
+
+      {/* The app list: a group box (toolbar, line edge), 28px rows. */}
+      <div className="h-[300px] overflow-y-auto rounded-lg bg-toolbar border border-line p-1">
+        {loading && (
+          <div className="h-full flex items-center justify-center gap-2 text-xs font-medium text-fg-secondary">
+            <Icon name="spinner" className="text-[16px] text-fg-secondary animate-spin" />
+            Loading apps…
+          </div>
+        )}
+        {!loading && filtered.length === 0 && (
+          <div className="h-full flex flex-col items-center justify-center gap-2">
+            <Icon name="app" className="text-[24px] text-fg-tertiary" />
+            <span className="text-xs font-medium text-fg-secondary">No apps found</span>
+          </div>
+        )}
+        {filtered.map((a) => (
+          <button
+            key={a.path}
+            onClick={() => open(a.path)}
+            className="w-full h-7 px-2.5 rounded-md flex items-center gap-2 text-left text-[11px] font-medium text-fg hover:bg-toolbar-hover"
+          >
+            <span className="truncate">{a.name}</span>
+            <span className="ml-auto truncate text-[10px] font-medium text-fg-secondary">{a.path}</span>
+          </button>
+        ))}
+      </div>
+    </Dialog>
   )
 }

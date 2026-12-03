@@ -66,7 +66,9 @@ contextBridge.exposeInMainWorld('fs', {
   trashWithUndo: (paths: string[]) => ipcRenderer.invoke('fs:trashWithUndo', paths),
   move: (src: string, dest: string) => ipcRenderer.invoke('fs:move', src, dest),
   trashPath: () => ipcRenderer.invoke('fs:trashPath'),
+  trashHasItems: () => ipcRenderer.invoke('fs:trashHasItems'),
   eject: (volumePath: string) => ipcRenderer.invoke('fs:eject', volumePath),
+  listVolumes: () => ipcRenderer.invoke('fs:listVolumes'),
   emptyTrash: () => ipcRenderer.invoke('fs:emptyTrash'),
   mkdir: (p: string) => ipcRenderer.invoke('fs:mkdir', p),
   open: (p: string) => ipcRenderer.invoke('fs:open', p),
@@ -114,6 +116,15 @@ contextBridge.exposeInMainWorld('fs', {
   // Push the user's shortcut overrides to the main process so the native
   // menu-bar accelerators stay in sync with the in-app shortcuts.
   setMenuShortcuts: (overrides: Record<string, string>) => ipcRenderer.send('menu:setShortcuts', overrides),
+  // The renderer's theme, so the native appearance (traffic lights, menus,
+  // scroll bars) and new windows' background follow it.
+  setTheme: (theme: 'light' | 'dark') => ipcRenderer.send('theme:set', theme),
+  // A window drag started from the page (the top bar while the search is
+  // open); the main process follows the cursor until drag-end.
+  windowDragStart: () => ipcRenderer.send('window:drag-start'),
+  windowDragEnd: () => ipcRenderer.send('window:drag-end'),
+  // The View menu's checkmarks follow the front window's toggles.
+  setViewState: (state: { showHidden: boolean; showPreview: boolean }) => ipcRenderer.send('menu:viewState', state),
   // Native menu item clicks dispatch a command id back to the renderer.
   onCommand: (cb: (id: string) => void) => {
     const handler = (_e: unknown, id: string) => cb(id)
@@ -163,7 +174,9 @@ declare global {
       trashWithUndo(paths: string[]): Promise<{ src: string; dst: string }[]>
       move(src: string, dest: string): Promise<void>
       trashPath(): Promise<string>
+      trashHasItems(): Promise<boolean | null>
       eject(volumePath: string): Promise<void>
+      listVolumes(): Promise<string[]>
       emptyTrash(): Promise<void>
       mkdir(p: string): Promise<void>
       open(p: string): Promise<void>
@@ -195,6 +208,10 @@ declare global {
       onOpenSettings(cb: () => void): () => void
       onCheckUpdate(cb: () => void): () => void
       setMenuShortcuts(overrides: Record<string, string>): void
+      setTheme(theme: 'light' | 'dark'): void
+      setViewState(state: { showHidden: boolean; showPreview: boolean }): void
+      windowDragStart(): void
+      windowDragEnd(): void
       onCommand(cb: (id: string) => void): () => void
     }
     update: {

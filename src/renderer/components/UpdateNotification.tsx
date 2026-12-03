@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { ToastBox, ToastSlot, TOAST_ACTION, useLeaving } from './Toast'
+import type { IconName } from './Icon'
+import type { ToastKind } from '../lib/toast'
 
 type UpdateState =
   | { status: 'idle' }
@@ -74,53 +77,40 @@ export function UpdateNotification() {
     }
   }, [])
 
-  if (state.status === 'idle') return null
-
   function dismiss() {
     clearTimer()
     setState({ status: 'idle' })
     manualRef.current = false
   }
 
-  const isPersistent = state.status === 'downloaded'
-
+  // A toast in the host under the top bar (Nova › Toasts): progress while
+  // it checks and downloads, info with Restart once the update is in.
+  const { shown, leaving } = useLeaving(state.status === 'idle' ? null : state, (s) => s.status)
+  if (!shown || shown.status === 'idle') return null
+  const look = TOASTS(shown)
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-lg border border-border/60 bg-background px-4 py-3 shadow-lg text-sm select-none">
-      {state.status === 'checking' && (
-        <span className="text-foreground/70">Checking for updates…</span>
-      )}
-      {state.status === 'available' && (
-        <span className="text-foreground/70">Update v{state.version} found, downloading…</span>
-      )}
-      {state.status === 'not-available' && (
-        <span className="text-foreground/70">NovaFinder is up to date.</span>
-      )}
-      {state.status === 'downloading' && (
-        <span className="text-foreground/70">Downloading update… {Math.round(state.percent)}%</span>
-      )}
-      {state.status === 'downloaded' && (
-        <>
-          <span className="text-foreground">Update v{state.version} ready</span>
-          <button
-            onClick={() => window.update.install()}
-            className="rounded bg-primary px-3 py-1 text-xs text-primary-foreground hover:opacity-90 transition-opacity"
-          >
-            Restart
-          </button>
-        </>
-      )}
-      {state.status === 'error' && (
-        <span className="text-red-500 max-w-xs truncate">Update error: {state.message}</span>
-      )}
-      {(!isPersistent || state.status === 'downloaded') && (
-        <button
-          onClick={dismiss}
-          className="ml-1 text-foreground/40 hover:text-foreground/70 transition-colors leading-none"
-          aria-label="Dismiss"
-        >
-          ✕
-        </button>
-      )}
-    </div>
+    <ToastSlot key={shown.status} leaving={leaving}>
+      <ToastBox
+        kind={look.kind}
+        icon={look.icon}
+        message={look.message}
+        detail={look.detail}
+        action={shown.status === 'downloaded'
+          ? <button type="button" onClick={() => window.update.install()} className={TOAST_ACTION}>Restart</button>
+          : undefined}
+        onClose={dismiss}
+      />
+    </ToastSlot>
   )
+}
+
+function TOASTS(s: Exclude<UpdateState, { status: 'idle' }>): { kind: ToastKind; icon: IconName; message: string; detail?: string } {
+  switch (s.status) {
+    case 'checking': return { kind: 'progress', icon: 'spinner', message: 'Checking for updates…' }
+    case 'available': return { kind: 'progress', icon: 'spinner', message: `Downloading NovaFinder ${s.version}…` }
+    case 'not-available': return { kind: 'success', icon: 'success', message: 'NovaFinder is up to date' }
+    case 'downloading': return { kind: 'progress', icon: 'spinner', message: `Downloading update (${Math.round(s.percent)}%)` }
+    case 'downloaded': return { kind: 'info', icon: 'info', message: `NovaFinder ${s.version} is ready`, detail: 'Restart to update.' }
+    case 'error': return { kind: 'error', icon: 'error', message: "Couldn't update NovaFinder", detail: s.message }
+  }
 }

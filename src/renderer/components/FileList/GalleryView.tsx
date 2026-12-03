@@ -8,7 +8,7 @@ type Props = {
   entries: FileEntry[]
   selection: string[]
   onSelect: (path: string, mods: { meta: boolean; shift: boolean }) => void
-  onOpen: (entry: FileEntry) => void
+  onOpen: (entry: FileEntry, inNewTab?: boolean) => void
   onContextMenu: (e: React.MouseEvent, path: string) => void
 }
 
@@ -19,56 +19,44 @@ export function GalleryView({ entries, selection, onSelect, onOpen, onContextMen
   const activeRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
-    activeRef.current?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' })
+    // Instant, like every move in the app (Nova › Motion).
+    activeRef.current?.scrollIntoView({ inline: 'center', block: 'nearest' })
   }, [current?.path])
 
-  if (!current) {
-    return (
-      <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
-        Empty folder
-      </div>
-    )
-  }
+  // FileList shows the empty state.
+  if (!current) return null
 
   const isImage = !current.isDirectory && isImageExt(current.ext)
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
-      {/* Hero preview */}
-      <div className={`flex-1 min-h-0 flex items-center justify-center px-8 py-6 overflow-hidden ${isImage ? '' : 'bg-surface-1/40'}`}>
+    <div className="flex flex-col h-full overflow-hidden bg-toolbar">
+      {/* The picture on the content layer; anything else as its bare icon. */}
+      <div className="flex-1 min-h-0 flex items-center justify-center px-8 py-6 overflow-hidden">
         {isImage ? (
           <img
             src={novaFileUrl(current.path)}
-            className="max-w-full max-h-full object-contain rounded-md shadow-elevated"
+            className="max-w-full max-h-full object-contain rounded-lg"
           />
         ) : (
-          <div className="flex flex-col items-center gap-3">
-            <div className={[
-              'flex h-40 w-40 items-center justify-center rounded-md',
-              current.isDirectory
-                ? 'folder-icon-bg [background:hsl(74deg_4%_22%_/_51%)]'
-                : 'bg-surface-2 ring-1 ring-border/60',
-            ].join(' ')}>
-              <FileIcon ext={current.ext} isDirectory={current.isDirectory} size={96} />
-            </div>
-          </div>
+          <FileIcon ext={current.ext} isDirectory={current.isDirectory} size={96} />
         )}
       </div>
 
-      {/* Metadata */}
-      <div className="flex-shrink-0 px-6 py-3 border-t border-border/40 bg-surface-1/40">
-        <div className="text-foreground text-[14px] font-medium truncate">{current.name}</div>
-        <div className="text-muted-foreground text-[12px] flex gap-3 mt-0.5">
+      {/* What's shown: name at the Section rank, details at the Meta rank,
+          on a bar that rides on the content (toolbar). */}
+      <div className="flex-shrink-0 px-2.5 py-2 border-t border-line bg-toolbar">
+        <div className="text-sm font-semibold text-fg truncate">{current.name}</div>
+        <div className="text-[10px] font-medium text-fg-secondary tabular-nums flex gap-3 mt-1">
           <span>{current.isDirectory ? 'Folder' : (current.ext ? current.ext.toUpperCase() : 'File')}</span>
           {!current.isDirectory && <span>{formatSize(current.size)}</span>}
           <span>{formatDate(current.modified)}</span>
         </div>
       </div>
 
-      {/* Filmstrip */}
+      {/* The strip: small cards (Nova › Cards), a secondary grid (gap-2). */}
       <div
         ref={stripRef}
-        className="flex-shrink-0 flex gap-2 overflow-x-auto scrollbar-thin px-4 py-3 border-t border-border/40 bg-background/40"
+        className="flex-shrink-0 flex gap-2 overflow-x-auto p-2.5 border-t border-line"
       >
         {entries.map((entry) => {
           const selected = selection.includes(entry.path)
@@ -77,29 +65,31 @@ export function GalleryView({ entries, selection, onSelect, onOpen, onContextMen
           return (
             <button
               key={entry.path}
+              // data-path marks it as an item, so the list's empty-space
+              // click doesn't clear what this click just picked (that undid
+              // ⌘- and Shift-click here; Jasper, 2026-12-03).
+              data-path={entry.path}
               ref={isActive ? activeRef : null}
               onClick={(e) => onSelect(entry.path, { meta: e.metaKey || e.ctrlKey, shift: e.shiftKey })}
-              onDoubleClick={() => onOpen(entry)}
+              onDoubleClick={(e) => onOpen(entry, e.metaKey)}
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(e, entry.path) }}
-              className={[
-                'flex-shrink-0 flex flex-col items-center gap-1 rounded-md p-1.5 transition-all',
-                selected ? 'bg-primary/15 ring-1 ring-primary/40' : 'hover:bg-surface-2',
-              ].join(' ')}
+              className="group relative flex-shrink-0 flex flex-col rounded-lg bg-elevated overflow-hidden"
               style={{ width: 84 }}
             >
-              <div className={[
-                'flex h-14 w-14 items-center justify-center rounded-md overflow-hidden',
-                entry.isDirectory
-                  ? 'folder-icon-bg [background:hsl(74deg_4%_22%_/_51%)]'
-                  : thumb ? '' : 'bg-surface-2 ring-1 ring-border/60',
-              ].join(' ')}>
+              <span
+                aria-hidden
+                className={`absolute inset-0 z-10 rounded-lg pointer-events-none ring-inset ${
+                  selected ? 'ring-(length:--selection-ring) ring-accent' : 'ring-1 ring-line group-hover:ring-line-strong'
+                }`}
+              />
+              <div className="flex h-14 items-center justify-center bg-toolbar p-1.5 overflow-hidden">
                 {thumb ? (
                   <img src={thumb} className="max-w-full max-h-full object-contain" />
                 ) : (
-                  <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} size={30} />
+                  <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} size={32} />
                 )}
               </div>
-              <span className="text-[10px] text-foreground/90 truncate w-full text-center leading-tight">
+              <span className="edge-t px-1.5 py-1 text-[11px] font-semibold text-fg truncate w-full text-center">
                 {entry.name}
               </span>
             </button>

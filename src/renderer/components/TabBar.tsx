@@ -1,7 +1,19 @@
 import { usePaneStore, type PaneId } from '../store/paneStore'
 import { RECENTS_PATH } from '../store/recentsStore'
+import { Icon } from './Icon'
+import { OnStrip } from './OnStrip'
+import { ICON_BUTTON } from './button-classes'
 
 type Props = { paneId: PaneId }
+
+/** Tabs as framed buttons, like Lumia's (Jasper, 2026-12-03): BUTTON's
+ *  look (32px, elevated, line edge, grey label that turns fg under the
+ *  pointer), the current tab marked with the on strip (OnStrip) and an fg
+ *  label. The bar is a bar like the top bar: toolbar fill, p-2.5, a line
+ *  edge under it, controls gap-3 apart (Nova › Spacing, related). A tab is
+ *  a div, not a button, since it holds its own close button. */
+const TAB =
+  'group/on relative h-8 max-w-[220px] pl-2.5 pr-1 inline-flex items-center gap-1.5 rounded-lg bg-elevated border border-line text-xs font-medium flex-shrink-0 whitespace-nowrap cursor-default hover:bg-elevated-hover hover:text-fg'
 
 export function TabBar({ paneId }: Props) {
   const tabs = usePaneStore((s) => s.tabs[paneId])
@@ -13,52 +25,46 @@ export function TabBar({ paneId }: Props) {
   function tabLabel(path: string): string {
     if (path === RECENTS_PATH) return 'Recents'
     if (path === '/' || !path) return '/'
+    if (path.endsWith('/.Trash')) return 'Trash'
     const seg = path.split('/').filter(Boolean).pop()
     return seg ?? path
   }
 
   return (
-    <div className="flex items-end gap-0.5 px-2 pt-1 [-webkit-app-region:no-drag] border-b border-border/40 bg-background/40">
+    <div role="tablist" className="flex items-center gap-3 p-2.5 bg-toolbar edge-b flex-shrink-0 overflow-x-auto overflow-y-hidden">
       {tabs.map((t) => {
         const active = t.id === activeId
+        const label = tabLabel(t.path)
         return (
           <div
             key={t.id}
+            role="tab"
+            tabIndex={0}
+            aria-selected={active}
             onClick={() => switchTab(paneId, t.id)}
-            className={[
-              'group flex items-center gap-2 px-4 h-8 rounded-t-md text-[12px] cursor-default select-none max-w-[220px]',
-              active
-                ? 'bg-background text-foreground border border-b-0 border-border/60'
-                : 'bg-surface-2/40 text-muted-foreground hover:bg-surface-2/70 hover:text-foreground',
-            ].join(' ')}
-            title={tabLabel(t.path)}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); switchTab(paneId, t.id) } }}
+            className={`${TAB} ${active ? 'text-fg' : 'text-fg-secondary'}`}
           >
-            <span className="truncate">{tabLabel(t.path)}</span>
-            {tabs.length > 1 && (
-              <button
-                onClick={(e) => { e.stopPropagation(); closeTab(paneId, t.id) }}
-                className={[
-                  'flex items-center justify-center w-4 h-4 rounded text-muted-foreground hover:bg-surface-3 hover:text-foreground',
-                  active ? '' : 'opacity-0 group-hover:opacity-100',
-                ].join(' ')}
-                title="Close tab (⌘W)"
-              >
-                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-                  <path d="M2 2l6 6M8 2l-6 6" />
-                </svg>
-              </button>
-            )}
+            <span className="truncate">{label}</span>
+            <button
+              onClick={(e) => { e.stopPropagation(); closeTab(paneId, t.id) }}
+              data-tip="Close tab (⌘W)"
+              aria-label={`Close ${label}`}
+              className={`w-5 h-5 inline-flex items-center justify-center rounded-md text-fg-secondary hover:text-fg flex-shrink-0 ${active ? '' : 'invisible group-hover/on:visible'}`}
+            >
+              <Icon name="close" className="text-[14px]" />
+            </button>
+            {active && <OnStrip />}
           </div>
         )
       })}
       <button
         onClick={() => newTab(paneId)}
-        title="New Tab (⌘T)"
-        className="flex items-center justify-center w-6 h-7 rounded-t-md text-muted-foreground hover:bg-surface-2/70 hover:text-foreground"
+        data-tip="New tab (⌘T)"
+        aria-label="New tab"
+        className={ICON_BUTTON}
       >
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-          <path d="M6 2v8M2 6h8" />
-        </svg>
+        <Icon name="plus" className="text-[16px]" />
       </button>
     </div>
   )
