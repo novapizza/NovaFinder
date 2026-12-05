@@ -186,7 +186,7 @@ export default function App() {
           nothing reloads on close (Jasper, 2026-12-03). */}
       {showSettings && (
         <div className="flex-1 min-h-0">
-          <SettingsPage onClose={() => setShowSettings(false)} />
+          <SettingsPage onClose={() => setShowSettings(false)} theme={theme} onToggleTheme={toggleTheme} />
         </div>
       )}
       <div className={showSettings ? 'hidden' : 'flex-1 min-h-0 flex flex-col'}>

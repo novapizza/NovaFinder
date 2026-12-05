@@ -3,7 +3,7 @@ import { usePaneStore, type ViewMode } from '../store/paneStore'
 import { RECENTS_PATH } from '../store/recentsStore'
 import { parseSmartFolderId, useSmartFoldersStore } from '../store/smartFoldersStore'
 import { parseTagColor } from '../store/tagStore'
-import { useAllTagDefs } from '../store/settingsStore'
+import { useAllTagDefs, useSettingsStore } from '../store/settingsStore'
 import { SearchBar, SEARCH_CLOSED_W } from './SearchBar'
 import { useSearchStore } from '../store/searchStore'
 import { SortMenu, SORT_OPTIONS } from './SortMenu'
@@ -38,7 +38,8 @@ const group = (n: number) => n * BTN + (n - 1) * GAP
 const NAV_W = group(3)
 const CREATE_W = group(3)
 const SEGMENTED_W = 118 // 4 × 28 + 4 + 2
-const APP_W = group(2)
+/** The app's own buttons: theme (unless Settings › Appearance hides it) and Settings. */
+const APP_W = (themeButton: boolean) => group(themeButton ? 2 : 1)
 /** The path field never gets narrower than this before a group folds. */
 const PATH_MIN = 200
 
@@ -113,6 +114,7 @@ export function Toolbar({ onRefresh, onNewFolder, onNewFile, theme, onToggleThem
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
   }
+  const showThemeButton = useSettingsStore((s) => s.showThemeButton)
   const fixed = (level: number) => {
     const viewW = (level < 2 ? SEGMENTED_W : 0) + (level < 3 ? BTN : 0) + (level < 2 ? GAP : 0)
     const groups = [
@@ -121,7 +123,7 @@ export function Toolbar({ onRefresh, onNewFolder, onNewFile, theme, onToggleThem
       level < 1 ? CREATE_W : BTN,
       viewW,
       searchW,
-      APP_W,
+      APP_W(showThemeButton),
     ].filter(Boolean)
     // One gap per group: the path field's group makes the count up.
     return PAD + groups.reduce((a, b) => a + b, 0) + groups.length * GROUP_GAP
@@ -216,7 +218,7 @@ export function Toolbar({ onRefresh, onNewFolder, onNewFile, theme, onToggleThem
       </>}
 
       <div className="flex items-center gap-3">
-        <IconBtn icon={theme === 'dark' ? 'dark_mode' : 'light_mode'} tip="Theme" aria={`Theme: ${theme === 'dark' ? 'Dark' : 'Light'}`} onClick={onToggleTheme} />
+        {showThemeButton && <IconBtn icon={theme === 'dark' ? 'dark_mode' : 'light_mode'} tip="Theme" aria={`Theme: ${theme === 'dark' ? 'Dark' : 'Light'}`} onClick={onToggleTheme} />}
         <IconBtn icon="settings" tip={settingsOpen ? 'Close' : 'Settings (⌘,)'} aria={settingsOpen ? 'Close Settings' : 'Settings'} onClick={onToggleSettings} on={settingsOpen} />
       </div>
 

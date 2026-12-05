@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { savedWindowBackground } from './useThemePicks'
 
 export type Theme = 'light' | 'dark'
 
@@ -9,8 +10,9 @@ function applyTheme(theme: Theme) {
   const root = document.documentElement
   root.classList.toggle('light', theme === 'light')
   root.classList.remove('dark')
-  // The native appearance (traffic lights, menus, scroll bars) follows.
-  window.fs?.setTheme?.(theme)
+  // The native appearance (traffic lights, menus, scroll bars) and the
+  // window background (with the custom base, if any) follow.
+  window.fs?.setTheme?.(theme, savedWindowBackground(theme))
 }
 
 /** The theme, as `html.light`. There is no System mode (like Lumia): the

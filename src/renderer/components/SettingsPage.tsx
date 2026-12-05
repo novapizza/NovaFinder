@@ -5,27 +5,48 @@ import { COMMANDS, resolveAccel, formatAccel, type CommandId } from '../../share
 import { accelFromEvent } from '../lib/accelerator'
 import { Icon, type IconName } from './Icon'
 import { Group, Row, Select, Toggle } from './SettingsRows'
+import { Segmented } from './Segmented'
+import { ColorSwatches } from './ColorSwatches'
+import { previewPicks, savePicks, useThemePicks } from '../hooks/useThemePicks'
+import {
+  ACCENT_PRESETS, DARK_BASE_PRESETS, DEFAULTS, LIGHT_BASE_PRESETS, PRESET_NAMES, clampAccent, clampBase,
+  type Theme, type ThemePicks,
+} from '../../shared/theme-colors'
 import { OnStrip } from './OnStrip'
 import { ACCENT_BUTTON, BUTTON, DANGER_ICON_BUTTON, ICON_BUTTON_FRAME, TEXT_FIELD } from './button-classes'
 
 /* Settings (Nova › Settings; STYLEGUIDE.md › Settings): a page in place of
-   the file area. A nav column at the left (the list of pages), the section
-   on the right under a heading at the Section rank. Every setting keeps the
+   the file area. A nav column at the left (the list of pages), and every
+   section on one scrolling page, centred, each under a heading at the
+   Section rank, as in Lumia. Every setting keeps the
    store wiring it had in the old dialog. */
 
-type Page = 'general' | 'sidebar' | 'tags' | 'shortcuts' | 'advanced'
+type Page = 'general' | 'appearance' | 'sidebar' | 'tags' | 'shortcuts' | 'advanced'
 
 const PAGES: { key: Page; label: string; icon: IconName }[] = [
   { key: 'general', label: 'General', icon: 'general' },
+  { key: 'appearance', label: 'Appearance', icon: 'appearance' },
   { key: 'sidebar', label: 'Sidebar', icon: 'sidebar' },
   { key: 'tags', label: 'Tags', icon: 'tag' },
   { key: 'shortcuts', label: 'Shortcuts', icon: 'keyboard' },
   { key: 'advanced', label: 'Advanced', icon: 'advanced' },
 ]
 
-export function SettingsPage({ onClose }: { onClose: () => void }) {
-  const [page, setPage] = useState<Page>('general')
-  // Set by the Shortcuts page while a row records, so Esc cancels the
+export function SettingsPage({ onClose, theme, onToggleTheme }: {
+  onClose: () => void
+  /** Light or dark, and the top bar's switch (Appearance's Choose theme row
+   *  uses it while the theme button is hidden). */
+  theme: Theme
+  onToggleTheme: () => void
+}) {
+  // One page with every section, as in Lumia: the nav jumps to a section
+  // and marks the one in view (scroll spy).
+  const [active, setActive] = useState<Page>('general')
+  const scrollRef = useRef<HTMLDivElement>(null)
+  // Set by a jump so the scroll it causes doesn't move the mark; any wheel,
+  // key or press in the page lets the spy take over again.
+  const jumpLockRef = useRef(false)
+  // Set by the Shortcuts section while a row records, so Esc cancels the
   // recording instead of closing Settings.
   const recordingRef = useRef(false)
 
@@ -40,20 +61,47 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  const current = PAGES.find((p) => p.key === page)!
+  // Jump to a section. Instant, no smooth scroll (no motion in the UI).
+  const jumpTo = (key: Page) => {
+    setActive(key)
+    jumpLockRef.current = true
+    document.getElementById(`settings-${key}`)?.scrollIntoView({ block: 'start' })
+  }
+
+  // The last section whose heading has reached the top of the area, or the
+  // last one once the area is scrolled to the bottom.
+  const onScroll = () => {
+    if (jumpLockRef.current) return
+    const area = scrollRef.current
+    if (!area) return
+    const top = area.getBoundingClientRect().top
+    let current: Page = PAGES[0].key
+    if (area.scrollTop + area.clientHeight >= area.scrollHeight - 2) {
+      current = PAGES[PAGES.length - 1].key
+    } else {
+      for (const { key } of PAGES) {
+        const el = document.getElementById(`settings-${key}`)
+        if (el && el.getBoundingClientRect().top - top <= 48) current = key
+      }
+    }
+    setActive(current)
+  }
+  const releaseJumpLock = () => { jumpLockRef.current = false }
 
   return (
     <div className="flex h-full min-h-0">
-      <nav className="w-48 flex-shrink-0 bg-toolbar border-r border-line p-2.5 flex flex-col gap-1">
+      <nav className="w-48 flex-shrink-0 bg-toolbar border-r border-line px-3 pt-3 flex flex-col gap-1" aria-label="Settings sections">
         {PAGES.map((p) => {
-          const on = p.key === page
+          const on = p.key === active
           return (
             <button
               key={p.key}
-              onClick={() => setPage(p.key)}
-              aria-current={on ? 'page' : undefined}
-              className={`h-8 px-2.5 rounded-lg flex items-center gap-2 text-xs font-medium text-left ${
-                on ? 'bg-accent text-on-accent' : 'text-fg-secondary hover:bg-toolbar-hover hover:text-fg'
+              onClick={() => jumpTo(p.key)}
+              aria-current={on ? 'true' : undefined}
+              // Lumia's nav exactly (Jasper, 2026-12-05): no hover fill, the
+              // label turns fg under the pointer.
+              className={`h-8 px-2.5 flex items-center gap-2 rounded-lg text-xs font-medium text-left ${
+                on ? 'bg-accent text-on-accent' : 'text-fg-secondary hover:text-fg'
               }`}
             >
               <Icon name={p.icon} className="text-[16px]" />
@@ -62,17 +110,35 @@ export function SettingsPage({ onClose }: { onClose: () => void }) {
           )
         })}
       </nav>
-      <main className="flex-1 min-w-0 overflow-y-auto bg-content">
-        <div className="max-w-[640px] p-5 flex flex-col gap-4">
-          <h1 className="text-sm font-semibold text-fg">{current.label}</h1>
-          {page === 'general' && <GeneralPage />}
-          {page === 'sidebar' && <SidebarPage />}
-          {page === 'tags' && <TagsPage />}
-          {page === 'shortcuts' && <ShortcutsPage recordingRef={recordingRef} />}
-          {page === 'advanced' && <AdvancedPage />}
+      <main
+        ref={scrollRef}
+        className="flex-1 min-w-0 overflow-y-auto bg-content"
+        onScroll={onScroll}
+        onWheel={releaseJumpLock}
+        onKeyDown={releaseJumpLock}
+        onPointerDown={releaseJumpLock}
+      >
+        <div className="max-w-xl mx-auto px-5 pt-5 pb-8 space-y-6">
+          <Section page="general"><GeneralPage /></Section>
+          <Section page="appearance"><AppearancePage theme={theme} onToggleTheme={onToggleTheme} /></Section>
+          <Section page="sidebar"><SidebarPage /></Section>
+          <Section page="tags"><TagsPage /></Section>
+          <Section page="shortcuts"><ShortcutsPage recordingRef={recordingRef} /></Section>
+          <Section page="advanced"><AdvancedPage /></Section>
         </div>
       </main>
     </div>
+  )
+}
+
+/** A section of the page: its heading at the Section rank, then its groups. */
+function Section({ page, children }: { page: Page; children: ReactNode }) {
+  const label = PAGES.find((p) => p.key === page)!.label
+  return (
+    <section id={`settings-${page}`} className="scroll-mt-5">
+      <h2 className="mb-2 px-1 text-sm font-semibold text-fg">{label}</h2>
+      {children}
+    </section>
   )
 }
 
@@ -137,6 +203,111 @@ function GeneralPage() {
           />
         </div>
       </Row>
+    </Group>
+  )
+}
+
+/* ── Appearance ── */
+
+// Custom themes (Nova › Custom themes, as in Lumia): an accent for both
+// modes, then the base of the mode on screen. Light or dark stays on the top
+// bar's moon / sun unless that button is hidden.
+const named = (values: string[]) => values.map((value, i) => ({ value, name: PRESET_NAMES[i] }))
+const ACCENT_SWATCHES = named(ACCENT_PRESETS)
+const LIGHT_BASE_SWATCHES = named(LIGHT_BASE_PRESETS)
+const DARK_BASE_SWATCHES = named(DARK_BASE_PRESETS)
+const clampLight = (hex: string) => clampBase(hex, 'light')
+const clampDark = (hex: string) => clampBase(hex, 'dark')
+
+function AppearancePage({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: () => void }) {
+  const showThemeButton = useSettingsStore((s) => s.showThemeButton)
+  const setSetting = useSettingsStore((s) => s.set)
+  const picks = useThemePicks()
+
+  // Saved raw; every window restyles. A base for the mode that isn't
+  // showing never switches the mode.
+  const pick = (key: keyof ThemePicks, value: string | null) => savePicks({ ...picks, [key]: value })
+  // The Custom picker's drag: every window restyles live, at most once a
+  // frame, nothing saved; the release saves.
+  const frame = useRef<number | null>(null)
+  useEffect(() => () => { if (frame.current !== null) cancelAnimationFrame(frame.current) }, [])
+  const preview = (key: keyof ThemePicks, hex: string) => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current)
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null
+      previewPicks({ ...picks, [key]: hex })
+    })
+  }
+  const save = (key: keyof ThemePicks) => (value: string | null) => {
+    if (frame.current !== null) { cancelAnimationFrame(frame.current); frame.current = null }
+    pick(key, value)
+  }
+
+  return (
+    <Group>
+      <Row label="Show theme button" description="Switches light and dark in the top bar.">
+        <div className="flex items-center gap-3 flex-shrink-0">
+          {!showThemeButton && <ResetButton onClick={() => setSetting('showThemeButton', true)} />}
+          <Toggle label="Show theme button" checked={showThemeButton} onChange={(v) => setSetting('showThemeButton', v)} />
+        </div>
+      </Row>
+      {!showThemeButton && (
+        <Row label="Choose theme">
+          <Segmented<Theme>
+            value={theme}
+            onChange={(m) => { if (m !== theme) onToggleTheme() }}
+            options={[{ key: 'light', label: 'Light' }, { key: 'dark', label: 'Dark' }]}
+          />
+        </Row>
+      )}
+      <Row label="Choose accent" description="Selected files, on states and main buttons.">
+        <div className="flex items-center gap-3 flex-shrink-0">
+          {picks.accent !== null && <ResetButton onClick={() => pick('accent', null)} />}
+          <ColorSwatches
+            kind="accent"
+            label="accent"
+            value={picks.accent}
+            defaultColor={DEFAULTS.dark.accent}
+            presets={ACCENT_SWATCHES}
+            clamp={clampAccent}
+            onChange={save('accent')}
+            onPreview={(hex) => preview('accent', hex)}
+          />
+        </div>
+      </Row>
+      {theme === 'light' ? (
+        <Row label="Choose light base" description="Tints the window in light mode.">
+          <div className="flex items-center gap-3 flex-shrink-0">
+            {picks.lightBase !== null && <ResetButton onClick={() => pick('lightBase', null)} />}
+            <ColorSwatches
+              kind="light"
+              label="light base"
+              value={picks.lightBase}
+              defaultColor={DEFAULTS.light.background}
+              presets={LIGHT_BASE_SWATCHES}
+              clamp={clampLight}
+              onChange={save('lightBase')}
+              onPreview={(hex) => preview('lightBase', hex)}
+            />
+          </div>
+        </Row>
+      ) : (
+        <Row label="Choose dark base" description="Tints the window in dark mode.">
+          <div className="flex items-center gap-3 flex-shrink-0">
+            {picks.darkBase !== null && <ResetButton onClick={() => pick('darkBase', null)} />}
+            <ColorSwatches
+              kind="dark"
+              label="dark base"
+              value={picks.darkBase}
+              defaultColor={DEFAULTS.dark.background}
+              presets={DARK_BASE_SWATCHES}
+              clamp={clampDark}
+              onChange={save('darkBase')}
+              onPreview={(hex) => preview('darkBase', hex)}
+            />
+          </div>
+        </Row>
+      )}
     </Group>
   )
 }

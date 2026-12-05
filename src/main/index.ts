@@ -5,7 +5,7 @@ import { registerWatcherHandlers, stopAllWatchers } from './ipc/watcher'
 import { registerTagsHandlers } from './ipc/tags'
 import { setupUpdater } from './update'
 import { COMMANDS, resolveAccel, type CommandId, type ShortcutOverrides } from '../shared/commands'
-import { WINDOW_BACKGROUND, type Theme } from '../shared/theme-colors'
+import { WINDOW_BACKGROUND, validPick, type Theme } from '../shared/theme-colors'
 
 app.setName('NovaFinder')
 
@@ -53,12 +53,16 @@ ipcMain.on('menu:viewState', (e, state: { showHidden: boolean; showPreview: bool
 // reports it; until then new windows take the Mac's appearance, which is what
 // a first launch picks anyway.
 let currentTheme: Theme | null = null
+// The window background with the user's custom base (Settings ›
+// Appearance), as the renderer worked it out.
+let currentBackground: string | null = null
 
-ipcMain.on('theme:set', (_e, theme: Theme) => {
+ipcMain.on('theme:set', (_e, theme: Theme, background: unknown) => {
   if (theme !== 'light' && theme !== 'dark') return
   currentTheme = theme
+  currentBackground = validPick(background) ?? WINDOW_BACKGROUND[theme]
   nativeTheme.themeSource = theme
-  for (const w of BrowserWindow.getAllWindows()) w.setBackgroundColor(WINDOW_BACKGROUND[theme])
+  for (const w of BrowserWindow.getAllWindows()) w.setBackgroundColor(currentBackground)
 })
 
 // Route a command/message to whichever window is focused. The application
@@ -203,7 +207,7 @@ function createWindow() {
     titleBarStyle: 'hiddenInset',
     // Centred on the 53px top bar (Nova › Window chrome), like Lumia.
     trafficLightPosition: { x: 20, y: 19 },
-    backgroundColor: WINDOW_BACKGROUND[currentTheme ?? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')],
+    backgroundColor: currentBackground ?? WINDOW_BACKGROUND[currentTheme ?? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')],
     show: false,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),

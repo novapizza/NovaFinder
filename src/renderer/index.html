@@ -17,6 +17,14 @@
           try { localStorage.setItem('nova-theme', t) } catch (e) {}
         }
         if (t === 'light') document.documentElement.classList.add('light')
+        // The custom theme picks' CSS (Settings › Appearance), so nobody
+        // sees the default purple first. hooks/useThemePicks.ts writes it.
+        var css = ''
+        try { css = localStorage.getItem('nova-theme-css') || '' } catch (e) {}
+        var style = document.createElement('style')
+        style.id = 'nova-theme'
+        style.textContent = css
+        document.head.appendChild(style)
       })()
     </script>
   </head>

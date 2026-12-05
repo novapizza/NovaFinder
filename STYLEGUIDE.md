@@ -99,7 +99,16 @@ The status bar sits at the bottom of the content column: `bg-toolbar`, `edge-t`,
 
 ### Settings
 
-A page in place of the file area (Nova › Settings), decided 2026-12-02. The nav column lists General, Sidebar, Tags, Shortcuts and Advanced. The gear in the top bar opens it, shows the on state while it's open and closes it (tooltip "Close"). ⌘, from the menu bar opens it too. It takes the whole window under the top bar, sidebar included, as in Lumia (Jasper, 2026-12-02). The top bar then keeps only the theme and the gear, on the right; closing Settings brings back the sidebar and files as they were, with no reload. File shortcuts and the File menu's commands do nothing while Settings is open; the View menu's toggles still work.
+A page in place of the file area (Nova › Settings), decided 2026-12-02. The nav column lists General, Appearance, Sidebar, Tags, Shortcuts and Advanced. As in Lumia, every section sits on one scrolling page, centred (`max-w-xl mx-auto`), each under its heading (Jasper, 2026-12-05). A click in the nav jumps to its section with no scroll animation, and the nav marks the section in view. The nav copies Lumia's exactly: `px-3 pt-3`, items with no hover fill, the label in `fg` under the pointer. The gear in the top bar opens it, shows the on state while it's open and closes it (tooltip "Close"). ⌘, from the menu bar opens it too. It takes the whole window under the top bar, sidebar included, as in Lumia (Jasper, 2026-12-02). The top bar then keeps only the theme and the gear, on the right; closing Settings brings back the sidebar and files as they were, with no reload. File shortcuts and the File menu's commands do nothing while Settings is open; the View menu's toggles still work.
+
+### Appearance
+
+Nova's Custom themes, built as in Lumia (Jasper, 2026-12-05). The colour maths sits in `src/shared/theme-colors.ts`, ported from Lumia's `shared/theme-colors.ts`; change it in both apps.
+
+- **Rows:** Show theme button (a toggle; off, the top bar drops the moon / sun and a Choose theme row appears, Light | Dark), Choose accent, then the base of the mode on screen: Choose light base or Choose dark base.
+- **Swatches:** Default, Lumia's five presets (Blue, Cyan, Green, Orange, Pink), then Custom. Custom opens Lumia's picker as a callout under the swatch; a drag restyles every window, the release saves. A row off its default gets Reset.
+- **Saving:** the picks go to localStorage (`nova-theme-picks`) with the CSS they make (`nova-theme-css`). `index.html` writes that CSS before the first paint, and other windows follow through the storage event. The renderer sends main the window background with the base, so new windows open in it.
+- **Roles the picks reach:** NovaFinder's neutrals (`background` to `fg-faint`) and `accent`, `accent-hover`, `accent-text-hover`, `on-accent`. Status colours, tag colours, file-type icons and the tooltip stay fixed.
 
 ## Words
 
@@ -141,3 +150,4 @@ A page in place of the file area (Nova › Settings), decided 2026-12-02. The na
 | The conflict dialog ignores a click on the scrim (`Dialog scrimCancels={false}`) | A click on the scrim cancels | It never took one; a stray click would cancel a paste. |
 | The files (list rows, column rows, cards) sit on `elevated`, above the bars' level, though they scroll (Jasper, 2026-12-02) | What scrolls never sits higher than the bar above it | The files stand a step above the file area, which is now `toolbar`; the only step left is `elevated`. |
 | File-type icons keep their colours, drawn flat: solid shapes, no gradients or highlights (Jasper, 2026-12-02) | Raw colour only for content; no gradients | An icon stands for the user's file, so it counts as content. Colour lets you spot a folder or a PDF at a glance. |
+| Show Hidden Files (⇧⌘.) and Show Preview (⇧⌘P) stay in the View menu as checkbox items, per window and not saved (Jasper, 2026-12-02) | All of an app's settings live on the Settings page | They're view toggles for the front window, like Finder's, not settings that persist. A Settings row would apply to every window. |

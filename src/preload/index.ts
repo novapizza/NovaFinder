@@ -117,8 +117,9 @@ contextBridge.exposeInMainWorld('fs', {
   // menu-bar accelerators stay in sync with the in-app shortcuts.
   setMenuShortcuts: (overrides: Record<string, string>) => ipcRenderer.send('menu:setShortcuts', overrides),
   // The renderer's theme, so the native appearance (traffic lights, menus,
-  // scroll bars) and new windows' background follow it.
-  setTheme: (theme: 'light' | 'dark') => ipcRenderer.send('theme:set', theme),
+  // scroll bars) and new windows' background follow it. `background` is the
+  // window background with the custom base (Settings › Appearance).
+  setTheme: (theme: 'light' | 'dark', background: string) => ipcRenderer.send('theme:set', theme, background),
   // A window drag started from the page (the top bar while the search is
   // open); the main process follows the cursor until drag-end.
   windowDragStart: () => ipcRenderer.send('window:drag-start'),
@@ -208,7 +209,7 @@ declare global {
       onOpenSettings(cb: () => void): () => void
       onCheckUpdate(cb: () => void): () => void
       setMenuShortcuts(overrides: Record<string, string>): void
-      setTheme(theme: 'light' | 'dark'): void
+      setTheme(theme: 'light' | 'dark', background: string): void
       setViewState(state: { showHidden: boolean; showPreview: boolean }): void
       windowDragStart(): void
       windowDragEnd(): void

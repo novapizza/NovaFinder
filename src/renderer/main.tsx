@@ -12,6 +12,7 @@ import App from './App'
 import { usePaneStore } from './store/paneStore'
 import { useHistoryStore } from './store/historyStore'
 import { useSearchStore } from './store/searchStore'
+import { initThemePicks } from './hooks/useThemePicks'
 
 // Minimal test bridge for Playwright e2e. Read-only access to the stores
 // plus a navigateTo() helper, so tests don't have to scrape DOM selectors
@@ -29,6 +30,9 @@ import { useSearchStore } from './store/searchStore'
 
 // TooltipLayer reads Cmd from html.mac (Lumia's convention).
 if (navigator.platform.startsWith('Mac')) document.documentElement.classList.add('mac')
+
+// Custom theme picks: refresh the cached CSS and follow other windows.
+initThemePicks()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
