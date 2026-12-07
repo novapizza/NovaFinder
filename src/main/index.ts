@@ -1,10 +1,11 @@
-import { app, BrowserWindow, Menu, ipcMain } from 'electron'
+import { app, BrowserWindow, Menu, ipcMain, nativeTheme, screen } from 'electron'
 import path from 'path'
 import { registerFsHandlers } from './ipc/fs'
 import { registerWatcherHandlers, stopAllWatchers } from './ipc/watcher'
 import { registerTagsHandlers } from './ipc/tags'
 import { setupUpdater } from './update'
 import { COMMANDS, resolveAccel, type CommandId, type ShortcutOverrides } from '../shared/commands'
+import { WINDOW_BACKGROUND, validPick, type Theme } from '../shared/theme-colors'
 
 app.setName('NovaFinder')
 
@@ -15,6 +16,53 @@ let shortcutOverrides: ShortcutOverrides = {}
 ipcMain.on('menu:setShortcuts', (_e, overrides: ShortcutOverrides) => {
   shortcutOverrides = overrides || {}
   buildMenu()
+})
+
+// A window drag the renderer starts itself: the top bar while the search
+// is open isn't a drag region (it has to see the press to exit the search),
+// so a press that turns into a drag moves the window from here, following
+// the cursor until the renderer says the button is up.
+let dragTimer: ReturnType<typeof setInterval> | null = null
+const stopDrag = () => { if (dragTimer) clearInterval(dragTimer); dragTimer = null }
+ipcMain.on('window:drag-start', (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender)
+  if (!win || win.isFullScreen()) return
+  stopDrag()
+  const cursor = screen.getCursorScreenPoint()
+  const [x, y] = win.getPosition()
+  const off = { x: cursor.x - x, y: cursor.y - y }
+  dragTimer = setInterval(() => {
+    if (win.isDestroyed()) { stopDrag(); return }
+    const p = screen.getCursorScreenPoint()
+    win.setPosition(p.x - off.x, p.y - off.y)
+  }, 8)
+})
+ipcMain.on('window:drag-end', stopDrag)
+
+// The front window's View toggles, for the View menu's checkmarks. Each
+// window sends its state when it changes and when the window gains focus.
+let viewState = { showHidden: false, showPreview: true }
+ipcMain.on('menu:viewState', (e, state: { showHidden: boolean; showPreview: boolean }) => {
+  const front = BrowserWindow.getFocusedWindow()
+  if (front && front.webContents !== e.sender) return
+  viewState = state
+  buildMenu()
+})
+
+// The renderer's theme (hooks/useTheme.ts). Unknown until the first window
+// reports it; until then new windows take the Mac's appearance, which is what
+// a first launch picks anyway.
+let currentTheme: Theme | null = null
+// The window background with the user's custom base (Settings ›
+// Appearance), as the renderer worked it out.
+let currentBackground: string | null = null
+
+ipcMain.on('theme:set', (_e, theme: Theme, background: unknown) => {
+  if (theme !== 'light' && theme !== 'dark') return
+  currentTheme = theme
+  currentBackground = validPick(background) ?? WINDOW_BACKGROUND[theme]
+  nativeTheme.themeSource = theme
+  for (const w of BrowserWindow.getAllWindows()) w.setBackgroundColor(currentBackground)
 })
 
 // Route a command/message to whichever window is focused. The application
@@ -94,6 +142,25 @@ function buildMenu() {
     {
       label: 'View',
       submenu: [
+        // Moved here from the top bar (Jasper, 2026-12-02). ⇧⌘. is the
+        // renderer's own key (useKeyboard), so the menu shows it without
+        // registering it; ⇧⌘P belongs to the menu.
+        {
+          label: 'Show Hidden Files',
+          type: 'checkbox',
+          checked: viewState.showHidden,
+          accelerator: 'Shift+Cmd+.',
+          registerAccelerator: false,
+          click: () => { sendToFocused('app:command', 'toggleHidden') },
+        },
+        {
+          label: 'Show Preview',
+          type: 'checkbox',
+          checked: viewState.showPreview,
+          accelerator: 'Shift+Cmd+P',
+          click: () => { sendToFocused('app:command', 'togglePreview') },
+        },
+        { type: 'separator' },
         ...(!app.isPackaged ? [{
           label: 'Toggle Developer Tools',
           accelerator: isMac ? 'Alt+Command+I' : 'Ctrl+Shift+I',
@@ -138,7 +205,9 @@ function createWindow() {
     minWidth: 800,
     minHeight: 500,
     titleBarStyle: 'hiddenInset',
-    backgroundColor: '#0a0a0a',
+    // Centred on the 53px top bar (Nova › Window chrome), like Lumia.
+    trafficLightPosition: { x: 20, y: 19 },
+    backgroundColor: currentBackground ?? WINDOW_BACKGROUND[currentTheme ?? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')],
     show: false,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),

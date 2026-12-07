@@ -11,7 +11,7 @@ type Props = {
   entry: FileEntry
   selected: boolean
   onSelect: (path: string, modifiers: { meta: boolean; shift: boolean }) => void
-  onOpen: (entry: FileEntry) => void
+  onOpen: (entry: FileEntry, inNewTab?: boolean) => void
   onRename: (entry: FileEntry, newName: string) => void
   onContextMenu: (e: React.MouseEvent, path: string) => void
   startInEdit?: boolean
@@ -69,6 +69,8 @@ export function FileRow({ entry, selected, onSelect, onOpen, onRename, onContext
     if (editName && editName !== entry.name) onRename(entry, editName)
   }
 
+  const detail = selected ? '' : 'text-fg-secondary'
+
   return (
     <div
       data-path={entry.path}
@@ -93,24 +95,25 @@ export function FileRow({ entry, selected, onSelect, onOpen, onRename, onContext
         if (paths.length) onDropOnFolder?.(entry.path, paths)
       }}
       className={[
-        'grid items-center gap-2 px-3 py-1.5 cursor-default select-none text-[13px]',
-        selected ? 'row-active' : 'row-hover',
-        isCut ? 'opacity-40' : '',
-        dropActive ? 'ring-2 ring-primary/70 ring-inset bg-primary/10' : '',
+        // 28px rows that touch, a selected row filled with the accent
+        // (STYLEGUIDE.md › Differs), the hover layer otherwise.
+        'grid items-center gap-2 h-7 px-2.5 text-[11px] font-medium',
+        selected ? 'bg-accent text-on-accent' : 'bg-elevated hover:bg-elevated-hover',
+        dropActive ? 'ring-(length:--selection-ring) ring-inset ring-accent' : '',
       ].join(' ')}
       style={{ gridTemplateColumns: gridTemplate }}
       onClick={handleClick}
-      onDoubleClick={() => onOpen(entry)}
+      onDoubleClick={(e) => onOpen(entry, e.metaKey)}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(e, entry.path) }}
     >
-      <span className="flex-shrink-0 flex items-center justify-center w-7 h-7">
-        <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} size={26} />
+      <span className="flex items-center justify-center">
+        <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} size={20} />
       </span>
 
       {editing ? (
         <input
           autoFocus
-          className="bg-surface-1 rounded px-1 text-[13px] text-foreground outline-none border border-primary/60"
+          className={RENAME_FIELD}
           value={editName}
           onChange={(e) => setEditName(e.target.value)}
           onBlur={commitRename}
@@ -122,39 +125,50 @@ export function FileRow({ entry, selected, onSelect, onOpen, onRename, onContext
         />
       ) : (
         <span className="flex items-center min-w-0 gap-1.5">
-          <span className="truncate">{entry.name}</span>
-          <TagDots colors={tags} size={7} />
-          {gitStatus && <GitBadge status={gitStatus} />}
+          {/* A cut file waits in fg-disabled until it's pasted (never faded). */}
+          <span className={`truncate ${isCut && !selected ? 'text-fg-disabled' : selected ? '' : 'text-fg'}`}>{entry.name}</span>
+          <TagDots colors={tags} size={8} />
+          {gitStatus && <GitTag status={gitStatus} />}
         </span>
       )}
 
-      <span className="pl-2 text-xs text-muted-foreground tabular-nums truncate">{formatDate(entry.modified)}</span>
-      <span className="pl-2 text-xs text-muted-foreground truncate">{kindLabel(entry.ext, entry.isDirectory)}</span>
-      <span className="pl-2 pr-2 text-xs text-muted-foreground text-right tabular-nums truncate">
-        {entry.isDirectory ? '—' : formatSize(entry.size)}
+      <span className={`pl-2 tabular-nums truncate ${detail}`}>{formatDate(entry.modified)}</span>
+      <span className={`pl-2 truncate ${detail}`}>{kindLabel(entry.ext, entry.isDirectory)}</span>
+      <span className={`pl-2 pr-2 text-right tabular-nums truncate ${detail}`}>
+        {entry.isDirectory ? '' : formatSize(entry.size)}
       </span>
       <span />
     </div>
   )
 }
 
-const GIT_BADGE: Record<string, { label: string; color: string }> = {
-  M: { label: 'M', color: '#F5A623' },
-  A: { label: 'A', color: '#4CD964' },
-  D: { label: 'D', color: '#FF3B30' },
-  R: { label: 'R', color: '#5AC8FA' },
-  '?': { label: '?', color: '#8E8E93' },
+/** The rename field inside a 28px row: Nova's text field (elevated, an
+ *  accent edge while typing) at the row's height and the List rank. Shared
+ *  with the list's new-item row. */
+export const RENAME_FIELD =
+  'h-6 min-w-0 px-1.5 rounded-md bg-elevated border border-accent text-[11px] font-medium text-fg outline-none'
+
+/* Git status as status tags on a pill (Nova › Badges and tags): the pale
+   fill mixed toward the text colour by --tag-mix. Renamed and untracked
+   aren't a status colour, so they stay grey. */
+const GIT_TAG: Record<string, { label: string; className: string }> = {
+  M: { label: 'Modified', className: 'bg-[color-mix(in_oklab,var(--color-warning-subtle),var(--color-warning-text)_var(--tag-mix))] text-warning-text' },
+  A: { label: 'Added', className: 'bg-[color-mix(in_oklab,var(--color-success-subtle),var(--color-success-text)_var(--tag-mix))] text-success-text' },
+  D: { label: 'Deleted', className: 'bg-[color-mix(in_oklab,var(--color-danger-subtle),var(--color-danger-text)_var(--tag-mix))] text-danger-text' },
+  R: { label: 'Renamed', className: 'bg-hover-overlay text-fg-secondary' },
+  '?': { label: 'Untracked', className: 'bg-hover-overlay text-fg-secondary' },
 }
 
-function GitBadge({ status }: { status: string }) {
-  const badge = GIT_BADGE[status]
-  if (!badge) return null
+export function GitTag({ status }: { status: string }) {
+  const tag = GIT_TAG[status]
+  if (!tag) return null
   return (
     <span
-      className="inline-flex items-center justify-center rounded text-[9px] font-bold leading-none px-1 py-0.5 flex-shrink-0"
-      style={{ backgroundColor: badge.color + '33', color: badge.color, minWidth: 14 }}
+      data-tip={tag.label}
+      aria-label={tag.label}
+      className={`inline-flex items-center justify-center h-4 min-w-4 px-1 rounded-full text-[10px] font-semibold flex-shrink-0 ${tag.className}`}
     >
-      {badge.label}
+      {status}
     </span>
   )
 }

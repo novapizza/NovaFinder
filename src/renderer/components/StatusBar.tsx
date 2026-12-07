@@ -9,6 +9,9 @@ function isVirtualPath(p: string) {
   return p === RECENTS_PATH || p.startsWith(SMART_PATH_PREFIX) || p.startsWith(TAG_PATH_PREFIX)
 }
 
+/** The status bar (app guide › Status bar and bottom bar): the bottom of
+ *  the content column, toolbar fill, Meta rank, "15 items, 2 selected
+ *  (13 bytes)". */
 export function StatusBar() {
   const { activePaneId, panes, showHidden } = usePaneStore()
   const pane = panes[activePaneId]
@@ -32,21 +35,11 @@ export function StatusBar() {
     })
   }, [pane.selection])
 
+  const n = pane.selection.length
   return (
-    <div className="glass flex h-7 shrink-0 items-center justify-between border-t border-border/60 px-3 text-[11px] text-muted-foreground select-none">
-      <div className="flex items-center gap-3">
-        <span>{totalCount} item{totalCount === 1 ? '' : 's'}</span>
-        {pane.selection.length > 0 && (
-          <>
-            <span className="text-border">·</span>
-            <span>
-              {pane.selection.length} selected
-              {selectedSize > 0 && ` · ${formatSize(selectedSize)}`}
-            </span>
-          </>
-        )}
-      </div>
-
+    <div className="flex h-7 shrink-0 items-center px-2.5 bg-toolbar edge-t text-[10px] font-medium text-fg-secondary tabular-nums">
+      {totalCount} item{totalCount === 1 ? '' : 's'}
+      {n > 0 && `, ${n} selected${selectedSize > 0 ? ` (${formatSize(selectedSize)})` : ''}`}
     </div>
   )
 }

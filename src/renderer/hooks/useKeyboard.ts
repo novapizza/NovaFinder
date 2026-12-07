@@ -6,12 +6,15 @@ import { useHistoryStore } from '../store/historyStore'
 import { useSettingsStore } from '../store/settingsStore'
 import { COMMANDS, resolveAccel, type CommandId } from '../../shared/commands'
 import { matchesAccel } from '../lib/accelerator'
+import { toastError } from '../lib/toast'
 
 type Options = {
   onRefresh?: () => void
   onSelectAll?: () => void
   // Dispatches a remappable file-action command (see shared/commands.ts).
   runCommand?: (id: CommandId) => void
+  /** Off while Settings covers the file area (Jasper, 2026-12-03). */
+  disabled?: boolean
 }
 
 export function useKeyboard(options: Options = {}) {
@@ -29,7 +32,13 @@ export function useKeyboard(options: Options = {}) {
     }
 
     function handleKey(e: KeyboardEvent) {
+      if (options.disabled) return
       if (isInput(e.target)) return
+      // No tabs open: only New tab works; there's no folder to act on.
+      if (!tabs[activePaneId].length) {
+        if (e.metaKey && e.key === 't') { e.preventDefault(); newTab(activePaneId) }
+        return
+      }
 
       const meta = e.metaKey
       const shift = e.shiftKey
@@ -66,12 +75,12 @@ export function useKeyboard(options: Options = {}) {
 
       if (meta && shift && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault()
-        redo().then(() => options.onRefresh?.()).catch((err) => alert(`Redo failed: ${err}`))
+        redo().then(() => options.onRefresh?.()).catch((err) => toastError("Couldn't redo", err))
         return
       }
       if (meta && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault()
-        undo().then(() => options.onRefresh?.()).catch((err) => alert(`Undo failed: ${err}`))
+        undo().then(() => options.onRefresh?.()).catch((err) => toastError("Couldn't undo", err))
         return
       }
       if (meta && e.key === 'a') { e.preventDefault(); options.onSelectAll?.(); return }
@@ -86,8 +95,7 @@ export function useKeyboard(options: Options = {}) {
       if (meta && e.key === 't') { e.preventDefault(); newTab(activePaneId); return }
       if (meta && e.key === 'w') {
         e.preventDefault()
-        const list = tabs[activePaneId]
-        if (list.length > 1) closeTab(activePaneId, activeTabId[activePaneId])
+        closeTab(activePaneId, activeTabId[activePaneId])
         return
       }
       if (meta && shift && e.key === ']') {
@@ -108,5 +116,5 @@ export function useKeyboard(options: Options = {}) {
 
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [activePaneId, panes, options.onRefresh, options.onSelectAll, options.runCommand])
+  }, [activePaneId, panes, options.onRefresh, options.onSelectAll, options.runCommand, options.disabled])
 }

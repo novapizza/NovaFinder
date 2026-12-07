@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { FileIcon } from '../FileIcon'
+import { Icon } from '../Icon'
+import { PreviewState, PreviewWait } from './PreviewStates'
 import { formatSize } from '../../lib/formatters'
 
 type ZipEntry = {
@@ -88,25 +90,26 @@ export function ZipPreview({ filePath }: Props) {
 
   if (error) {
     return (
-      <div className="flex-1 flex items-center justify-center text-destructive text-sm p-6 text-center">
-        Couldn't read archive: {error}
-      </div>
+      <PreviewState icon="error">
+        <span className="flex flex-col items-center gap-1 text-center">
+          Couldn't read the archive
+          <span className="text-xs font-normal text-fg-secondary break-all">{error}</span>
+        </span>
+      </PreviewState>
     )
   }
   if (!entries || !tree) {
     return (
-      <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">
-        Reading archive…
-      </div>
+      <PreviewWait />
     )
   }
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
-      <div className="flex-shrink-0 px-4 py-2 border-b border-border/40 text-[11.5px] text-muted-foreground tabular-nums">
-        {stats?.files.toLocaleString()} files · {formatSize(stats?.size ?? 0)} uncompressed
+      <div className="flex-shrink-0 pb-2 border-b border-line text-[10px] font-medium text-fg-secondary tabular-nums">
+        {stats?.files.toLocaleString('en-US')} files, {formatSize(stats?.size ?? 0)} uncompressed
       </div>
-      <div className="flex-1 overflow-y-auto scrollbar-thin py-1.5">
+      <div className="flex-1 overflow-y-auto py-1">
         {Array.from(tree.children.values())
           .sort(compareNode)
           .map((c) => (
@@ -131,18 +134,19 @@ function TreeRow({ node, depth }: { node: TreeNode; depth: number }) {
       <button
         type="button"
         onClick={() => node.isDirectory && setOpen((v) => !v)}
-        className="w-full flex items-center gap-1.5 px-3 py-1 text-[12.5px] hover:bg-surface-2/60 text-left"
-        style={{ paddingLeft: 12 + depth * 14 }}
+        className="w-full flex items-center gap-2 h-7 pr-2.5 rounded-md text-[11px] font-medium text-fg hover:bg-hover-overlay text-left"
+        style={{ paddingLeft: 4 + depth * 14 }}
+        aria-expanded={node.isDirectory ? open : undefined}
       >
-        <span className="w-3 text-muted-foreground text-[10px] flex-shrink-0">
-          {node.isDirectory ? (open ? '▾' : '▸') : ''}
+        <span className="w-3.5 flex-shrink-0 flex text-fg-tertiary">
+          {node.isDirectory && <Icon name={open ? 'chevron_down' : 'chevron_right'} className="text-[14px]" />}
         </span>
-        <span className="flex-shrink-0">
+        <span className="flex-shrink-0 flex">
           <FileIcon ext={node.isDirectory ? '' : extOf(node.name)} isDirectory={node.isDirectory} size={16} />
         </span>
-        <span className="truncate text-foreground">{node.name}</span>
+        <span className="truncate">{node.name}</span>
         {!node.isDirectory && (
-          <span className="ml-auto text-muted-foreground text-[11px] tabular-nums flex-shrink-0">
+          <span className="ml-auto text-fg-secondary tabular-nums flex-shrink-0">
             {formatSize(node.size)}
           </span>
         )}

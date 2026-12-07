@@ -4,6 +4,7 @@ import { useClipboardStore } from '../store/clipboardStore'
 import { useHistoryStore } from '../store/historyStore'
 import { askConflict, type ConflictAction } from '../store/conflictStore'
 import { useProgressStore } from '../store/progressStore'
+import { toast, toastError } from '../lib/toast'
 
 export function useFileOps(onReload?: (removedPaths?: string[]) => void) {
   const { panes, activePaneId, setSelection } = usePaneStore()
@@ -97,7 +98,7 @@ export function useFileOps(onReload?: (removedPaths?: string[]) => void) {
           copied.push(destPath)
         }
       } catch (e) {
-        alert(`Failed to paste ${srcName}: ${e}`)
+        toastError(`Couldn't paste ${srcName}`, e)
       }
       processed++
     }
@@ -132,7 +133,7 @@ export function useFileOps(onReload?: (removedPaths?: string[]) => void) {
         await window.fs.copy(src, dest)
         created.push(dest)
       } catch (e) {
-        alert(`Duplicate failed: ${e}`)
+        toastError("Couldn't duplicate", e)
       }
       processed++
     }
@@ -143,6 +144,7 @@ export function useFileOps(onReload?: (removedPaths?: string[]) => void) {
 
   async function copyPath(paths: string[]) {
     await window.fs.writeClipboardText(paths.join('\n'))
+    toast(paths.length === 1 ? 'Path copied' : 'Paths copied', { kind: 'success' })
   }
 
 async function deleteFiles(paths: string[]) {
@@ -150,7 +152,7 @@ async function deleteFiles(paths: string[]) {
     try {
       pairs = await window.fs.trashWithUndo(paths)
     } catch (e) {
-      alert(`Delete failed: ${e}`)
+      toastError("Couldn't move to Trash", e)
     }
     if (pairs.length) pushHistory({ kind: 'trash', pairs })
     setSelection(activePaneId, [])
@@ -167,9 +169,9 @@ async function deleteFiles(paths: string[]) {
     try {
       failed = await window.fs.deletePermanent(paths)
     } catch (e) {
-      alert(`Delete failed: ${e}`)
+      toastError("Couldn't delete", e)
     }
-    if (failed.length) alert(`Could not delete ${failed.length} item(s).`)
+    if (failed.length) toastError(failed.length === 1 ? "Couldn't delete 1 item" : `Couldn't delete ${failed.length} items`)
     setSelection(activePaneId, [])
     onReload?.(paths.filter((p) => !failed.includes(p)))
   }

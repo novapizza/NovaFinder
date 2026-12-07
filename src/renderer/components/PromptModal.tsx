@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { usePromptStore } from '../store/promptStore'
+import { Dialog } from './Dialog'
+import { ACCENT_BUTTON, BUTTON, TEXT_FIELD } from './button-classes'
 
 export function PromptModal() {
   const current = usePromptStore((s) => s.current)
@@ -25,45 +27,26 @@ export function PromptModal() {
   }
 
   return (
-    <div
-      className="fixed inset-0 bg-black/30 flex items-center justify-center z-[10000]"
-      onClick={() => close(null)}
+    <Dialog
+      title={current.title}
+      body={current.message}
+      onCancel={() => close(null)}
+      width={380}
+      buttons={<>
+        <button onClick={() => close(null)} className={BUTTON}>Cancel</button>
+        <button onClick={submit} className={ACCENT_BUTTON}>{current.confirmLabel ?? 'Save'}</button>
+      </>}
     >
-      <div
-        className="bg-[var(--bg)] border border-[var(--border-color)] rounded-xl shadow-2xl w-[380px] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="px-5 pt-5 pb-3">
-          <div className="text-[14px] font-semibold text-[var(--text)]">{current.title}</div>
-          {current.message && (
-            <div className="text-[12px] text-[var(--text-muted)] mt-1">{current.message}</div>
-          )}
-          <input
-            ref={inputRef}
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') submit()
-              if (e.key === 'Escape') close(null)
-            }}
-            className="mt-3 w-full bg-[var(--input-bg)] border border-[var(--border-color)] focus:border-[var(--accent-color)] text-[var(--text)] text-[13px] px-3 py-1.5 rounded-md outline-none"
-          />
-        </div>
-        <div className="flex justify-end gap-2 px-4 py-3 bg-[var(--header-bg)] border-t border-[var(--border-color)]">
-          <button
-            onClick={() => close(null)}
-            className="px-4 py-1 rounded-md bg-[var(--hover)] text-[var(--text)] text-[12px] hover:bg-[var(--border-color)] min-w-[72px]"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={submit}
-            className="px-4 py-1 rounded-md bg-[var(--accent-color)] text-white text-[12px] hover:brightness-110 min-w-[72px]"
-          >
-            {current.confirmLabel ?? 'OK'}
-          </button>
-        </div>
-      </div>
-    </div>
+      <input
+        ref={inputRef}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') submit()
+          if (e.key === 'Escape') close(null)
+        }}
+        className={`${TEXT_FIELD} w-full`}
+      />
+    </Dialog>
   )
 }

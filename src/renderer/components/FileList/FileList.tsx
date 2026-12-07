@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { usePaneStore, type SortKey } from '../../store/paneStore'
 import { useDirectory } from './useDirectory'
-import { FileRow } from './FileRow'
+import { FileRow, RENAME_FIELD } from './FileRow'
 import { FileGrid } from './FileGrid'
 import { ColumnView } from './ColumnView'
 import { GalleryView } from './GalleryView'
@@ -18,6 +18,9 @@ import { useRecentFoldersStore } from '../../store/recentFoldersStore'
 import { useGitStatus } from '../../hooks/useGitStatus'
 import { useSettingsStore, listGridTemplate, LIST_COL_MIN, LIST_COL_MAX, LIST_COL_GAP } from '../../store/settingsStore'
 import { FileIcon } from '../FileIcon'
+import { Icon, type IconName } from '../Icon'
+import { ACCENT_BUTTON, BUTTON } from '../button-classes'
+import { toastError } from '../../lib/toast'
 
 type Props = {
   paneId: 'left' | 'right'
@@ -32,7 +35,7 @@ type Props = {
 type PendingNew = { type: 'folder' | 'file' }
 
 export function FileList({ paneId, onPreview, onClearPreview, registerReload, registerNewFolder, registerNewFile, registerStartRename }: Props) {
-  const { panes, activePaneId, showHidden, viewMode, setActivePaneId, navigateTo, navigateUp, setSelection, setSort } = usePaneStore()
+  const { panes, activePaneId, showHidden, viewMode, setActivePaneId, navigateTo, navigateUp, setSelection, setSort, newTab } = usePaneStore()
   const pane = panes[paneId]
   const addRecent = useRecentsStore((s) => s.add)
   const recentEntries = useRecentsStore((s) => s.recents)
@@ -212,6 +215,9 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
 
     function onKey(e: KeyboardEvent) {
       if (activePaneId !== paneId) return
+      // The list stays mounted, hidden, while Settings is open; its keys
+      // (arrows, Enter, type-ahead) wait until it shows again.
+      if (!paneRef.current?.checkVisibility()) return
       const target = e.target as HTMLElement
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
@@ -288,7 +294,7 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
       if (pendingNew.type === 'folder') await newFolder(pane.path, name)
       else await newFile(pane.path, name)
     } catch (e) {
-      alert(String(e))
+      toastError(pendingNew.type === 'folder' ? "Couldn't create folder" : "Couldn't create file", e)
     }
   }
 
@@ -325,8 +331,12 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
     }
   }
 
-  function handleOpen(entry: { path: string; name: string; isDirectory: boolean; ext: string }) {
-    if (entry.isDirectory) {
+  // ⌘ with the open (double-click) puts a folder in a new tab (Jasper,
+  // 2026-12-03).
+  function handleOpen(entry: { path: string; name: string; isDirectory: boolean; ext: string }, inNewTab?: boolean) {
+    if (entry.isDirectory && inNewTab) {
+      newTab(paneId, entry.path)
+    } else if (entry.isDirectory) {
       onClearPreview?.()
       navigateTo(paneId, entry.path)
     } else {
@@ -336,7 +346,7 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
   }
 
   async function handleRename(entry: { path: string; name: string }, newName: string) {
-    try { await rename(entry.path, newName) } catch (e) { alert(String(e)) }
+    try { await rename(entry.path, newName) } catch (e) { toastError("Couldn't rename", e) }
   }
 
   function clearSelection() { setSelection(paneId, []); onClearPreview?.() }
@@ -370,7 +380,7 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
         await window.fs.move(src, dst)
         pairs.push({ src, dst })
       } catch (err) {
-        alert(`Move failed: ${err}`)
+        toastError("Couldn't move", err)
       }
     }
     if (pairs.length) useHistoryStore.getState().push({ kind: 'move', pairs })
@@ -461,7 +471,7 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
   // FileRow components on first paint takes 500ms–1s. The virtualizer
   // only renders rows in the viewport (+ a small overscan buffer), so
   // a 10k-entry folder renders in the same time as a 50-entry one.
-  const ROW_HEIGHT = 34
+  const ROW_HEIGHT = 28 // FileRow's h-7
   const VIRT_THRESHOLD = 80 // skip virtualization for small lists
   const useVirt = viewMode === 'list' && sorted.length > VIRT_THRESHOLD
   const rowVirtualizer = useVirtualizer({
@@ -484,7 +494,7 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
   return (
     <div
       ref={paneRef}
-      className="flex flex-col h-full overflow-hidden bg-background/40"
+      className="flex flex-col h-full overflow-hidden bg-toolbar"
       onClick={() => setActivePaneId(paneId)}
       onContextMenu={handleBgContextMenu}
     >
@@ -494,7 +504,7 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
         // doesn't need horizontal scroll. overflow-x-hidden also stops
         // any transient overflow during ResizeObserver-driven width
         // updates from flashing a scrollbar.
-        className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-thin"
+        className="flex-1 overflow-y-auto overflow-x-hidden"
         onMouseDown={handleScrollMouseDown}
         onClick={(e) => {
           if (suppressNextClickRef.current) { suppressNextClickRef.current = false; return }
@@ -507,13 +517,16 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
           clearSelection()
         }}
       >
-        {(loading || smartLoading || tagLoading) && !isSearching && sorted.length === 0 && !pendingNew && <div className="flex items-center justify-center h-20 text-muted-foreground text-sm">Loading…</div>}
-        {isSearching && searching && <div className="flex items-center justify-center h-20 text-muted-foreground text-sm">Searching…</div>}
-        {error && !isSearching && <PermissionError error={error} path={pane.path} onRetry={() => reload()} />}
-        {!loading && !error && !searching && sorted.length === 0 && !pendingNew && (
-          <div className="flex items-center justify-center h-20 text-muted-foreground text-sm">
-            {isSearching ? `No results for "${searchQuery}"` : 'Empty folder'}
-          </div>
+        {/* A folder loads blank (no spinner, like Nova's Settings › Loading);
+            a search is a real wait and shows the spinner with its label. */}
+        {isSearching && searching && (
+          <EmptyState icon="spinner" spin>Searching…</EmptyState>
+        )}
+        {error && !isSearching && <PermissionError error={error} onRetry={() => reload()} />}
+        {!loading && !smartLoading && !tagLoading && !error && !searching && sorted.length === 0 && !pendingNew && (
+          isSearching
+            ? <EmptyState icon="search">No results</EmptyState>
+            : <EmptyState icon="folder_open">Empty folder</EmptyState>
         )}
 
         {viewMode === 'list' && (
@@ -634,7 +647,9 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
 
       {marquee && (
         <div
-          className="pointer-events-none fixed z-50 border border-primary/70 bg-primary/15"
+          // Nova's selection rectangle; see-through on purpose so the items
+          // show. A drag layer on the fixed scale.
+          className="pointer-events-none fixed z-[200] border border-accent bg-accent/15"
           style={{
             left: Math.min(marquee.x1, marquee.x2),
             top: Math.min(marquee.y1, marquee.y2),
@@ -661,11 +676,11 @@ function PendingRow({ type, onCommit, onCancel, gridTemplate }: { type: 'folder'
 
   return (
     <div
-      className="grid items-center gap-2 px-3 py-1.5 row-active select-none text-[13px]"
+      className="grid items-center gap-2 h-7 px-2.5 bg-accent text-on-accent text-[11px] font-medium"
       style={{ gridTemplateColumns: gridTemplate }}
     >
-      <span className="flex-shrink-0 flex items-center justify-center w-7 h-7">
-        <FileIcon ext={type === 'file' ? 'txt' : ''} isDirectory={type === 'folder'} size={22} />
+      <span className="flex items-center justify-center">
+        <FileIcon ext={type === 'file' ? 'txt' : ''} isDirectory={type === 'folder'} size={20} />
       </span>
       <input
         autoFocus
@@ -678,11 +693,11 @@ function PendingRow({ type, onCommit, onCancel, gridTemplate }: { type: 'folder'
         }}
         onClick={(e) => e.stopPropagation()}
         onFocus={(e) => e.target.select()}
-        className="bg-surface-1 rounded px-1 text-[13px] text-foreground outline-none border border-primary/60 w-full"
+        className={`${RENAME_FIELD} w-full`}
       />
-      <span className="pl-2 text-xs text-muted-foreground tabular-nums">—</span>
-      <span className="pl-2 text-xs text-muted-foreground">{type === 'folder' ? 'Folder' : 'Document'}</span>
-      <span className="pl-2 pr-2 text-xs text-muted-foreground text-right tabular-nums">—</span>
+      <span className="pl-2" />
+      <span className="pl-2">{type === 'folder' ? 'Folder' : 'Document'}</span>
+      <span className="pl-2 pr-2" />
       <span />
     </div>
   )
@@ -706,14 +721,17 @@ function HeaderRow({
   onResize: (w: Widths) => void
   scrollContainerRef: React.RefObject<HTMLDivElement | null>
 }) {
-  const arrow = (k: SortKey) => sortKey === k ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''
+  // The sorted column's direction: a 14px chevron after its label.
+  const arrow = (k: SortKey) => sortKey === k
+    ? <Icon name={sortDir === 'asc' ? 'up' : 'chevron_down'} className="text-[14px] ml-0.5" />
+    : null
 
   // Every column is fixed-width now. Each handle sits in the gap on the
   // right edge of its column. Dragging the handle right grows that
   // column; columns to the right shift along with it. When the total
   // exceeds the pane width, the wrapper's horizontal scroll absorbs it.
-  const PX = 12
-  const ICON = 32
+  const PX = 10 // the rows' px-2.5
+  const ICON = 20 // listGridTemplate's icon column
   const G = LIST_COL_GAP
   const HALF = G / 2
   const leftOf = (col: ColKey): number => {
@@ -764,9 +782,11 @@ function HeaderRow({
   const cols: ColKey[] = ['name', 'modified', 'kind', 'size']
 
   return (
-    <div className="relative sticky top-0 z-10 bg-surface-1">
+    // Rides on the content as it scrolls, so it sits on toolbar (Nova ›
+    // Layers), its edge drawn inside its 28px. Labels at the Meta rank.
+    <div className="relative sticky top-0 z-10 bg-toolbar">
       <div
-        className="grid items-center gap-2 px-3 py-1.5 border-b border-border/40 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground"
+        className="grid items-center gap-2 h-7 px-2.5 border-b border-line text-[10px] font-medium text-fg-secondary"
         style={{ gridTemplateColumns: gridTemplate }}
       >
         <span />
@@ -782,14 +802,12 @@ function HeaderRow({
           onMouseDown={(e) => startResize(col, e)}
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
-          title={`Drag to resize ${col}`}
-          className="group absolute top-1 bottom-1 w-2 -ml-1 cursor-col-resize z-20 flex justify-center"
+          aria-hidden
+          className="group absolute top-1.5 bottom-1.5 w-2 -ml-1 cursor-col-resize z-20 flex justify-center"
           style={{ left: leftOf(col) - 1 }}
         >
-          {/* Always-visible divider. Uses foreground at low opacity so it
-              picks up contrast from whichever theme is active (a darker
-              tint on light backgrounds, a lighter tint on dark). */}
-          <span className="w-px h-full bg-foreground/25 dark:bg-foreground/35 group-hover:bg-primary group-hover:w-0.5 transition-all" />
+          {/* The column edge: line, line-strong under the pointer. */}
+          <span className="w-px h-full bg-line group-hover:bg-line-strong" />
         </span>
       ))}
     </div>
@@ -803,12 +821,12 @@ function HeaderCell({
     <button
       onClick={onClick}
       className={[
-        'truncate text-left hover:text-foreground transition-colors',
+        'flex items-center min-w-0 truncate text-left hover:text-fg',
         // Pull the label off the separator line so the column boundary
         // is visible at a glance. The icon column already creates
         // breathing room for Name, so it opts out.
         indent ? 'pl-2' : '',
-        active ? 'text-foreground' : '',
+        active ? 'text-fg' : '',
       ].join(' ')}
     >
       {children}
@@ -816,40 +834,41 @@ function HeaderCell({
   )
 }
 
-function PermissionError({ error, path, onRetry }: { error: string; path: string; onRetry: () => void }) {
+/** Empty state (Nova › Cards, lists and empty states): a bare 24px icon in
+ *  fg-tertiary, 8px above the message at the Caption rank, centred. */
+function EmptyState({ icon, spin, children }: { icon: IconName; spin?: boolean; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col items-center justify-center gap-2 h-full min-h-40 text-center">
+      <Icon name={icon} className={`text-[24px] text-fg-tertiary ${spin ? 'animate-spin' : ''}`} />
+      <div className="text-xs font-medium text-fg-secondary">{children}</div>
+    </div>
+  )
+}
+
+function PermissionError({ error, onRetry }: { error: string; onRetry: () => void }) {
   const isPermission = error.includes('PERMISSION_DENIED') || error.includes('EPERM') || error.includes('EACCES')
 
   if (!isPermission) {
-    return <div className="flex items-center justify-center h-20 text-destructive text-sm px-4 text-center">{error}</div>
+    // The failure, with the raw error on its own line (Nova › Words).
+    return (
+      <div className="flex flex-col items-center justify-center gap-2 h-full min-h-40 px-4 text-center">
+        <Icon name="error" className="text-[24px] text-danger-text" />
+        <div className="text-xs font-medium text-fg-secondary">Couldn't open this folder</div>
+        <div className="text-[11px] font-medium text-fg-tertiary max-w-md break-words">{error}</div>
+      </div>
+    )
   }
 
   return (
-    <div className="flex flex-col items-center justify-center h-full p-8 text-center max-w-md mx-auto">
-      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-surface-2 ring-1 ring-border mb-4 text-2xl">🔒</div>
-      <div className="text-foreground font-medium mb-2">Permission Required</div>
-      <div className="text-muted-foreground text-[13px] leading-relaxed mb-4">
-        macOS restricts access to <code className="bg-surface-2 px-1 rounded text-foreground">{path}</code>.
-        Grant <b>Full Disk Access</b> to Electron in System Settings, then restart the app.
+    <div className="flex flex-col items-center justify-center gap-2 h-full min-h-40 px-4 text-center">
+      <Icon name="lock" className="text-[24px] text-fg-tertiary" />
+      <div className="text-xs font-medium text-fg-secondary">NovaFinder can't open this folder</div>
+      <div className="text-xs text-fg-secondary max-w-sm">
+        Give NovaFinder Full Disk Access in System Settings › Privacy & Security, then restart it.
       </div>
-      <div className="flex gap-2">
-        <button
-          onClick={() => window.fs.openPrivacySettings()}
-          className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-primary/70 to-primary/40 text-white text-[13px] hover:brightness-110 transition shadow-sm"
-        >
-          Open Privacy Settings
-        </button>
-        <button
-          onClick={onRetry}
-          className="px-4 py-1.5 rounded-lg bg-surface-2 border border-border/60 text-foreground text-[13px] hover:bg-surface-3 transition"
-        >
-          Retry
-        </button>
-      </div>
-      <div className="mt-6 text-[11px] text-muted-foreground">
-        In <b>Privacy & Security → Full Disk Access</b>, click +, then add<br />
-        <code className="bg-surface-2 px-1 rounded mt-1 inline-block break-all">
-          node_modules/electron/dist/Electron.app
-        </code>
+      <div className="flex gap-3 mt-1">
+        <button onClick={onRetry} className={BUTTON}>Try again</button>
+        <button onClick={() => window.fs.openPrivacySettings()} className={ACCENT_BUTTON}>Open Privacy & Security</button>
       </div>
     </div>
   )

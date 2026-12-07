@@ -43,10 +43,15 @@ type PaneStore = {
 
   newTab: (id: PaneId, path?: string) => void
   closeTab: (id: PaneId, tabId: string) => void
+  closeTabsAt: (path: string, fallback: string) => void
   switchTab: (id: PaneId, tabId: string) => void
 }
 
 let _tabSeq = 0
+// Where a new tab opens when no tab is left to copy a folder from. App sets
+// it to the home folder at startup.
+let _homePath = '/'
+export function setHomePath(p: string) { _homePath = p }
 function nextTabId(): string { _tabSeq += 1; return `t${_tabSeq}` }
 
 function makeTab(p: string): Tab {
@@ -104,6 +109,17 @@ export const usePaneStore = create<PaneStore>((set) => {
 
     navigateTo: (id, newPath) =>
       set((s) => {
+        // No tabs open (the last one was closed): going somewhere opens a
+        // tab there (Jasper, 2026-12-03).
+        if (!s.tabs[id].length) {
+          const tab = makeTab(newPath)
+          return {
+            activePaneId: id,
+            tabs: { ...s.tabs, [id]: [tab] },
+            activeTabId: { ...s.activeTabId, [id]: tab.id },
+            panes: { ...s.panes, [id]: paneFromTab(tab) },
+          }
+        }
         const navigated = (cur: Tab): Tab => {
           const newHistory = [...cur.history.slice(0, cur.historyIndex + 1), newPath]
           return { ...cur, path: newPath, selection: [], lastSelected: null, history: newHistory, historyIndex: newHistory.length - 1 }
@@ -174,7 +190,7 @@ export const usePaneStore = create<PaneStore>((set) => {
 
     newTab: (id, p) =>
       set((s) => {
-        const seedPath = p ?? s.panes[id].path
+        const seedPath = p ?? (s.panes[id].path || _homePath)
         const tab = makeTab(seedPath)
         const tabsForPane = [...s.tabs[id], tab]
         return {
@@ -185,10 +201,20 @@ export const usePaneStore = create<PaneStore>((set) => {
         }
       }),
 
+    // Closing the last tab leaves the window open with no tabs (Jasper,
+    // 2026-12-03). The pane mirror keeps an empty path; nothing reads a
+    // folder until a tab opens again.
     closeTab: (id, tabId) =>
       set((s) => {
         const list = s.tabs[id]
-        if (list.length <= 1) return s
+        if (list.length <= 1) {
+          if (list[0]?.id !== tabId) return s
+          return {
+            tabs: { ...s.tabs, [id]: [] },
+            activeTabId: { ...s.activeTabId, [id]: '' },
+            panes: { ...s.panes, [id]: { ...s.panes[id], path: '', selection: [], lastSelected: null, history: [], historyIndex: -1, tagFilter: null } },
+          }
+        }
         const idx = list.findIndex((t) => t.id === tabId)
         if (idx < 0) return s
         const tabsForPane = list.slice(0, idx).concat(list.slice(idx + 1))
@@ -199,6 +225,29 @@ export const usePaneStore = create<PaneStore>((set) => {
           activeTabId: { ...s.activeTabId, [id]: nextActive.id },
           panes: { ...s.panes, [id]: paneFromTab(nextActive) },
         }
+      }),
+
+    // Close every tab showing a path that has gone away (a removed smart
+    // folder). A pane left with no tabs gets one at `fallback` instead, so
+    // removing something never closes the window (Jasper, 2026-12-03).
+    closeTabsAt: (path, fallback) =>
+      set((s) => {
+        const next: Partial<PaneStore> = { tabs: { ...s.tabs }, activeTabId: { ...s.activeTabId }, panes: { ...s.panes } }
+        let changed = false
+        for (const id of ['left', 'right'] as PaneId[]) {
+          const list = s.tabs[id]
+          if (!list.some((t) => t.path === path)) continue
+          changed = true
+          const idx = list.findIndex((t) => t.id === s.activeTabId[id])
+          let kept = list.filter((t) => t.path !== path)
+          if (!kept.length) kept = [makeTab(fallback)]
+          const stillActive = kept.find((t) => t.id === s.activeTabId[id])
+          const active = stillActive ?? kept[Math.min(Math.max(idx, 0), kept.length - 1)]
+          next.tabs![id] = kept
+          next.activeTabId![id] = active.id
+          next.panes![id] = paneFromTab(active)
+        }
+        return changed ? next : s
       }),
 
     switchTab: (id, tabId) =>

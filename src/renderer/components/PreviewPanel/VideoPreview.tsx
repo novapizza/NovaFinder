@@ -4,12 +4,12 @@ type Props = { filePath: string }
 
 export function VideoPreview({ filePath }: Props) {
   return (
-    <div className="flex-1 flex items-center justify-center overflow-hidden p-2">
+    <div className="flex-1 flex items-center justify-center overflow-hidden">
       <video
         key={filePath}
         src={novaFileUrl(filePath)}
         controls
-        className="max-w-full max-h-full rounded"
+        className="max-w-full max-h-full rounded-lg"
       />
     </div>
   )

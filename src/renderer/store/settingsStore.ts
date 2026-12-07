@@ -48,6 +48,9 @@ type Settings = {
   // Per-command keyboard shortcut overrides. Missing key = use the command's
   // default accelerator. An empty string means the user explicitly unbound it.
   shortcuts: ShortcutOverrides
+  // The top bar's moon / sun (Settings › Appearance). Off, Appearance shows
+  // a Choose theme row instead.
+  showThemeButton: boolean
 }
 
 export const LIST_COL_MIN = 60
@@ -55,7 +58,7 @@ export const LIST_COL_MAX = 1200
 export const LIST_COL_GAP = 8
 
 export function listGridTemplate(w: Settings['listColumnWidths']): string {
-  return `32px ${w.name}px ${w.modified}px ${w.kind}px ${w.size}px minmax(0,1fr)`
+  return `20px ${w.name}px ${w.modified}px ${w.kind}px ${w.size}px minmax(0,1fr)`
 }
 
 const DEFAULTS: Settings = {
@@ -69,6 +72,7 @@ const DEFAULTS: Settings = {
   tagLabels: {},
   customTags: [],
   shortcuts: {},
+  showThemeButton: true,
 }
 
 // Visibility helpers — opt-out: missing key = visible.
@@ -113,6 +117,7 @@ function persist(s: Settings) {
       tagLabels: s.tagLabels,
       customTags: s.customTags,
       shortcuts: s.shortcuts,
+      showThemeButton: s.showThemeButton,
     }))
   } catch {}
 }
@@ -129,6 +134,13 @@ export const useSettingsStore = create<State>((set) => ({
     return next
   }),
 }))
+
+// Every window follows a setting changed in another one (multi-window).
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === KEY) useSettingsStore.setState(load())
+  })
+}
 
 // Returns the merged list of all tag definitions (built-ins with custom labels
 // applied, followed by user-created tags). Use this everywhere instead of

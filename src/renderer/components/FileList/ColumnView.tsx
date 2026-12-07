@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePaneStore, type SortKey } from '../../store/paneStore'
 import { useDirectory, type FileEntry } from './useDirectory'
 import { FileIcon } from '../FileIcon'
+import { Icon } from '../Icon'
 import { useRecentsStore } from '../../store/recentsStore'
 import { sortEntries } from '../../lib/sort'
 import { useSettingsStore } from '../../store/settingsStore'
@@ -16,12 +17,15 @@ type Props = {
 }
 
 export function ColumnView({ paneId, onPreview, onClearPreview }: Props) {
-  const { panes, showHidden, navigateTo, setSelection, setActivePaneId } = usePaneStore()
+  const { panes, showHidden, navigateTo, setSelection, setActivePaneId, newTab } = usePaneStore()
   const pane = panes[paneId]
   const addRecent = useRecentsStore((s) => s.add)
 
   const [columns, setColumns] = useState<string[]>([pane.path])
   const [selectedPaths, setSelectedPaths] = useState<Record<number, string>>({})
+  // The column holding a ⌘ / Shift multi-selection, if any. Its rows show
+  // the pane's selection; the columns before it show the folder path.
+  const [multiCol, setMultiCol] = useState<number | null>(null)
   // Per-column widths. Stored by stack index, not by path, because the
   // same folder can show up at different positions in the breadcrumb.
   // Any column without a stored width falls back to COLUMN_DEFAULT_WIDTH.
@@ -42,6 +46,7 @@ export function ColumnView({ paneId, onPreview, onClearPreview }: Props) {
     }
     setColumns([pane.path])
     setSelectedPaths({})
+    setMultiCol(null)
   }, [pane.path])
 
   useEffect(() => {
@@ -49,8 +54,37 @@ export function ColumnView({ paneId, onPreview, onClearPreview }: Props) {
     if (el) el.scrollLeft = el.scrollWidth
   }, [columns.length])
 
-  function handleSelect(colIndex: number, entry: FileEntry) {
+  // ⌘-click adds or removes a row and Shift-click picks a run, within one
+  // column, as in Finder and the other views (Jasper, 2026-12-03). Either
+  // closes the columns to the right; a plain click works as before.
+  function handleSelect(colIndex: number, entry: FileEntry, mods: { meta: boolean; shift: boolean }, colEntries: FileEntry[]) {
     setActivePaneId(paneId)
+
+    if (mods.meta || mods.shift) {
+      const anchor = selectedPaths[colIndex]
+      const inColumn = (p: string) => colEntries.some((e) => e.path === p)
+      const current = (multiCol === colIndex ? pane.selection : anchor ? [anchor] : []).filter(inColumn)
+      let next: string[]
+      if (mods.shift && anchor) {
+        const a = colEntries.findIndex((e) => e.path === anchor)
+        const b = colEntries.findIndex((e) => e.path === entry.path)
+        const [lo, hi] = a < b ? [a, b] : [b, a]
+        next = a >= 0 && b >= 0 ? colEntries.slice(lo, hi + 1).map((e) => e.path) : [entry.path]
+      } else {
+        next = current.includes(entry.path) ? current.filter((p) => p !== entry.path) : [...current, entry.path]
+      }
+      const newSelected = { ...selectedPaths }
+      for (let i = colIndex + 1; i < columns.length; i++) delete newSelected[i]
+      // Shift keeps its anchor; ⌘ moves it to the row clicked.
+      if (!mods.shift) newSelected[colIndex] = entry.path
+      setColumns(columns.slice(0, colIndex + 1))
+      setSelectedPaths(newSelected)
+      setMultiCol(colIndex)
+      setSelection(paneId, next, mods.shift ? anchor ?? entry.path : entry.path)
+      onClearPreview?.()
+      return
+    }
+    setMultiCol(null)
 
     const newSelected = { ...selectedPaths }
     for (let i = colIndex + 1; i < columns.length; i++) delete newSelected[i]
@@ -72,8 +106,10 @@ export function ColumnView({ paneId, onPreview, onClearPreview }: Props) {
     }
   }
 
-  function handleOpen(entry: FileEntry) {
-    if (entry.isDirectory) {
+  function handleOpen(entry: FileEntry, inNewTab?: boolean) {
+    if (entry.isDirectory && inNewTab) {
+      newTab(paneId, entry.path)
+    } else if (entry.isDirectory) {
       navigateTo(paneId, entry.path)
     } else {
       window.fs.open(entry.path)
@@ -83,7 +119,7 @@ export function ColumnView({ paneId, onPreview, onClearPreview }: Props) {
   return (
     <div
       ref={paneRef}
-      className="flex h-full bg-background/40 relative"
+      className="flex h-full bg-toolbar relative"
       onClick={() => setActivePaneId(paneId)}
       onContextMenu={(e) => {
         if (e.target === e.currentTarget) fileMenu.openBgMenu(e, pane.path)
@@ -96,12 +132,13 @@ export function ColumnView({ paneId, onPreview, onClearPreview }: Props) {
             path={colPath}
             showHidden={showHidden}
             selectedPath={selectedPaths[i] ?? null}
+            multiSelection={multiCol === i ? pane.selection : null}
             sortKey={pane.sortKey}
             sortDir={pane.sortDir}
             isLast={i === columns.length - 1}
             width={colWidths[i] ?? COLUMN_DEFAULT_WIDTH}
             onResize={(w) => setColWidths((prev) => ({ ...prev, [i]: w }))}
-            onSelect={(entry) => handleSelect(i, entry)}
+            onSelect={(entry, mods, colEntries) => handleSelect(i, entry, mods, colEntries)}
             onOpen={handleOpen}
             onContextMenu={(e, entry) => fileMenu.openMenu(e, entry)}
             onBgContextMenu={(e) => fileMenu.openBgMenu(e, colPath)}
@@ -123,18 +160,20 @@ type ColumnPanelProps = {
   path: string
   showHidden: boolean
   selectedPath: string | null
+  /** The pane's selection, when this column holds a multi-selection. */
+  multiSelection: string[] | null
   sortKey: SortKey
   sortDir: 'asc' | 'desc'
   isLast: boolean
   width: number
   onResize: (w: number) => void
-  onSelect: (entry: FileEntry) => void
-  onOpen: (entry: FileEntry) => void
+  onSelect: (entry: FileEntry, mods: { meta: boolean; shift: boolean }, colEntries: FileEntry[]) => void
+  onOpen: (entry: FileEntry, inNewTab?: boolean) => void
   onContextMenu: (e: React.MouseEvent, entry: FileEntry) => void
   onBgContextMenu: (e: React.MouseEvent) => void
 }
 
-function ColumnPanel({ path, showHidden, selectedPath, sortKey, sortDir, width, onResize, onSelect, onOpen, onContextMenu, onBgContextMenu }: ColumnPanelProps) {
+function ColumnPanel({ path, showHidden, selectedPath, multiSelection, sortKey, sortDir, width, onResize, onSelect, onOpen, onContextMenu, onBgContextMenu }: ColumnPanelProps) {
   const { entries, loading } = useDirectory(path, showHidden)
   const foldersFirst = useSettingsStore((s) => s.windowsStyleSort)
 
@@ -164,48 +203,46 @@ function ColumnPanel({ path, showHidden, selectedPath, sortKey, sortDir, width, 
 
   return (
     <div
-      className="flex-shrink-0 flex flex-col border-r border-border/50 h-full relative"
+      className="flex-shrink-0 flex flex-col h-full relative"
       style={{ width }}
     >
       <div
-        className="flex-1 overflow-y-auto scrollbar-thin py-1"
+        className="flex-1 overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
         onContextMenu={(e) => { if (e.target === e.currentTarget) onBgContextMenu(e) }}
       >
-        {loading && (
-          <div className="flex items-center justify-center h-12 text-muted-foreground text-xs">
-            Loading…
-          </div>
-        )}
+        {/* A folder loads blank (a quick load shows nothing). Empty: Nova's
+            empty state. */}
         {!loading && sorted.length === 0 && (
           <div
-            className="flex items-center justify-center h-12 text-muted-foreground text-xs"
+            className="flex flex-col items-center justify-center gap-2 py-6"
             onContextMenu={onBgContextMenu}
           >
-            Empty folder
+            <Icon name="folder_open" className="text-[24px] text-fg-tertiary" />
+            <span className="text-xs font-medium text-fg-secondary">Empty folder</span>
           </div>
         )}
         {sorted.map((entry) => (
           <ColumnRow
             key={entry.path}
             entry={entry}
-            selected={selectedPath === entry.path}
-            onClick={() => onSelect(entry)}
-            onDoubleClick={() => onOpen(entry)}
+            selected={multiSelection ? multiSelection.includes(entry.path) : selectedPath === entry.path}
+            onClick={(e) => onSelect(entry, { meta: e.metaKey || e.ctrlKey, shift: e.shiftKey }, sorted)}
+            onDoubleClick={(e) => onOpen(entry, e.metaKey)}
             onContextMenu={(e) => onContextMenu(e, entry)}
           />
         ))}
       </div>
-      {/* Resize handle straddling the right border. Sits on top of the
-          column border with a visible thin line so users can find it. */}
+      {/* The column's right edge is its resize handle: a line,
+          line-strong under the pointer, on the column's last pixel. */}
       <span
+        aria-hidden
         onMouseDown={startResize}
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-        title="Drag to resize column"
-        className="group absolute top-0 bottom-0 -right-1 w-2 cursor-col-resize z-20 flex justify-center"
+        className="group absolute top-0 bottom-0 -right-[3.5px] w-2 cursor-col-resize z-20 flex justify-center"
       >
-        <span className="w-px h-full bg-foreground/25 dark:bg-foreground/35 group-hover:bg-primary group-hover:w-0.5 transition-all" />
+        <span className="w-px h-full bg-line group-hover:bg-line-strong" />
       </span>
     </div>
   )
@@ -218,8 +255,8 @@ function ColumnRow({
 }: {
   entry: FileEntry
   selected: boolean
-  onClick: () => void
-  onDoubleClick: () => void
+  onClick: (e: React.MouseEvent) => void
+  onDoubleClick: (e: React.MouseEvent) => void
   onContextMenu: (e: React.MouseEvent) => void
 }) {
   return (
@@ -227,25 +264,16 @@ function ColumnRow({
       onClick={onClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
+      // A List view row: 28px, the List rank, the accent fill when picked.
       className={[
-        'flex items-center gap-3 px-3 py-[6px] cursor-default select-none text-[13px] mx-1 rounded-md',
-        selected
-          ? 'bg-gradient-to-r from-primary/70 to-primary/40 text-white'
-          : 'text-foreground hover:bg-surface-2',
+        'flex items-center gap-2 h-7 px-2.5 text-[11px] font-medium',
+        selected ? 'bg-accent text-on-accent' : 'bg-elevated text-fg hover:bg-elevated-hover',
       ].join(' ')}
     >
-      <span className="flex-shrink-0">
-        <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} size={41} />
-      </span>
+      <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} size={20} />
       <span className="flex-1 truncate">{entry.name}</span>
       {entry.isDirectory && (
-        <svg
-          className={['h-[14px] w-[14px] flex-shrink-0', selected ? 'opacity-80' : 'text-muted-foreground'].join(' ')}
-          viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
-          strokeLinecap="round" strokeLinejoin="round"
-        >
-          <path d="m9 18 6-6-6-6" />
-        </svg>
+        <Icon name="chevron_right" className={`text-[14px] ${selected ? '' : 'text-fg-tertiary'}`} />
       )}
     </div>
   )
