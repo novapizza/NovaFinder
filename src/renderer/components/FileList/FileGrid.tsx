@@ -64,12 +64,12 @@ export function FileGrid({ entries, selection, onSelect, onOpen, onRename, onCon
    thumbnail on a well in the file area's fill (toolbar), an inset line
    edge drawn over the picture that steps to line-strong under the pointer,
    the selection ring when picked. Under the picture a line top edge, the
-   name at the Item rank. No motion. The label's top line is edge-t, which
+   name centered at the Item rank. No motion. The label's top line is edge-t, which
    stops 1px short of each side so it never stacks on the card's edge. */
 
-const CARD = 'group relative flex flex-col rounded-lg bg-elevated overflow-hidden text-left'
+const CARD = 'group relative flex flex-col rounded-lg bg-elevated overflow-hidden text-center'
 const WELL = 'h-24 flex items-center justify-center bg-toolbar p-2'
-const LABEL = 'edge-t px-2.5 py-2 flex flex-col gap-1 min-w-0'
+const LABEL = 'edge-t px-2.5 py-2 flex flex-col items-center gap-1 min-w-0'
 
 /** The card's edge, over its picture so a white picture still shows it. */
 function CardEdge({ selected }: { selected: boolean }) {
@@ -113,7 +113,7 @@ function PendingTile({ type, onCommit, onCancel }: { type: 'folder' | 'file'; on
           }}
           onClick={(e) => e.stopPropagation()}
           onFocus={(e) => e.target.select()}
-          className={`${RENAME_FIELD} w-full`}
+          className={`${RENAME_FIELD} w-full text-center`}
         />
       </div>
     </div>
@@ -213,12 +213,12 @@ function GridTile({ entry, selected, onSelect, onOpen, onRename, onContextMenu, 
               if (e.key === 'Escape') { setEditing(false); onEditDone?.() }
             }}
             onClick={(e) => e.stopPropagation()}
-            className={`${RENAME_FIELD} w-full`}
+            className={`${RENAME_FIELD} w-full text-center`}
           />
         ) : (
           <>
             {/* A cut file waits in fg-disabled until it's pasted (never faded). */}
-            <span className={`line-clamp-2 break-all text-[11px] font-semibold leading-4 ${isCut ? 'text-fg-disabled' : 'text-fg'}`}>
+            <span className={`line-clamp-2 wrap-anywhere text-[11px] font-semibold leading-4 ${isCut ? 'text-fg-disabled' : 'text-fg'}`}>
               {entry.name}
             </span>
             {(tags.length > 0 || gitStatus) && (
