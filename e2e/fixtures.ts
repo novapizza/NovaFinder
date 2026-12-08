@@ -46,6 +46,10 @@ export const test = base.extend<Fixtures>({
 
   firstWindow: async ({ app }, use) => {
     const win = await app.firstWindow()
+    // Newer Electron surfaces the window at its blank initial URL before
+    // loadFile() navigates; wait for the real renderer and its test hook,
+    // or the first evaluate() races that navigation.
+    await win.waitForFunction(() => location.protocol !== 'about:' && 'navigateTo' in ((window as any).__novaTest ?? {}))
     await win.waitForLoadState('domcontentloaded')
     await use(win)
   },
