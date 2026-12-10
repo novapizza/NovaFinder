@@ -10,7 +10,6 @@ import { parseSmartFolderId, useSmartFoldersStore } from '../../store/smartFolde
 import { useFileOps } from '../../hooks/useFileOps'
 import { sortEntries } from '../../lib/sort'
 import { groupByDate, isDateSort, type EntryGroup } from '../../lib/dateGroups'
-import type { FileEntry } from './useDirectory'
 import { useFileMenu } from '../../hooks/useFileMenu'
 import { useHistoryStore } from '../../store/historyStore'
 import { useSearchStore } from '../../store/searchStore'
@@ -147,9 +146,9 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
   const isSearching = !!(searchQuery && searchMode && searchScope === pane.path) && !isVirtualMode
 
   // A date sort groups by date (Today, Yesterday, … as in Finder) in the
-  // views that show groups: list and icons. Folders then sit in their
-  // date's group with the files, not split off.
-  const groupsShown = isDateSort(pane.sortKey) && (viewMode === 'list' || viewMode === 'icon' || (viewMode === 'column' && isVirtualMode))
+  // icon view only; the other views keep the plain sorted list. Folders
+  // then sit in their date's group with the files, not split off.
+  const groupsShown = isDateSort(pane.sortKey) && viewMode === 'icon'
 
   const sorted = useMemo(() => {
     const list = isSearching ? searchResults : entries
@@ -164,13 +163,6 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
   const groups = useMemo<EntryGroup[] | null>(
     () => (groupsShown ? groupByDate(sorted, pane.sortKey as 'modified' | 'created') : null),
     [groupsShown, sorted, pane.sortKey],
-  )
-  // List view's rows: a header row before each group's files.
-  const listRows = useMemo<ListRow[]>(
-    () => groups
-      ? groups.flatMap((g): ListRow[] => [{ kind: 'group', label: g.label }, ...g.entries.map((entry): ListRow => ({ kind: 'entry', entry }))])
-      : sorted.map((entry) => ({ kind: 'entry', entry })),
-    [groups, sorted],
   )
 
   useEffect(() => {
@@ -516,12 +508,11 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
   // a 10k-entry folder renders in the same time as a 50-entry one.
   const ROW_HEIGHT = 28 // FileRow's h-7
   const VIRT_THRESHOLD = 80 // skip virtualization for small lists
-  const useVirt = viewMode === 'list' && listRows.length > VIRT_THRESHOLD
+  const useVirt = viewMode === 'list' && sorted.length > VIRT_THRESHOLD
   const rowVirtualizer = useVirtualizer({
-    count: useVirt ? listRows.length : 0,
+    count: useVirt ? sorted.length : 0,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (i) => (listRows[i]?.kind === 'group' ? GROUP_ROW_HEIGHT : ROW_HEIGHT),
-    getItemKey: (i) => rowKey(listRows[i]),
+    estimateSize: () => ROW_HEIGHT,
     overscan: 10,
   })
 
@@ -596,20 +587,18 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
                 gridTemplate={gridTemplate}
               />
             )}
-            {!error && !useVirt && listRows.map((row) => row.kind === 'group' ? (
-              <GroupHeaderRow key={rowKey(row)} label={row.label} />
-            ) : (
+            {!error && !useVirt && sorted.map((entry) => (
               <FileRow
-                key={row.entry.path}
-                entry={row.entry}
-                selected={pane.selection.includes(row.entry.path)}
+                key={entry.path}
+                entry={entry}
+                selected={pane.selection.includes(entry.path)}
                 onSelect={handleSelect}
                 onOpen={handleOpen}
                 onRename={handleRename}
                 onContextMenu={handleContextMenu}
-                startInEdit={renamingPath === row.entry.path}
+                startInEdit={renamingPath === entry.path}
                 onEditDone={() => setRenamingPath(null)}
-                gitStatus={gitStatus[row.entry.name]}
+                gitStatus={gitStatus[entry.name]}
                 onDragStartItem={handleDragStartItem}
                 onDropOnFolder={handleDropOnFolder}
                 gridTemplate={gridTemplate}
@@ -624,11 +613,10 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
                 }}
               >
                 {rowVirtualizer.getVirtualItems().map((vi) => {
-                  const row = listRows[vi.index]
-                  const entry = row.kind === 'entry' ? row.entry : null
+                  const entry = sorted[vi.index]
                   return (
                     <div
-                      key={vi.key}
+                      key={entry.path}
                       style={{
                         position: 'absolute',
                         top: 0,
@@ -638,7 +626,7 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
                         transform: `translateY(${vi.start}px)`,
                       }}
                     >
-                      {!entry ? <GroupHeaderRow label={(row as Extract<ListRow, { kind: 'group' }>).label} /> : <FileRow
+                      <FileRow
                         entry={entry}
                         selected={pane.selection.includes(entry.path)}
                         onSelect={handleSelect}
@@ -651,7 +639,7 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
                         onDragStartItem={handleDragStartItem}
                         onDropOnFolder={handleDropOnFolder}
                         gridTemplate={gridTemplate}
-                      />}
+                      />
                     </div>
                   )
                 })}
@@ -918,26 +906,6 @@ function PermissionError({ error, onRetry }: { error: string; onRetry: () => voi
         <button onClick={onRetry} className={BUTTON}>Try again</button>
         <button onClick={() => window.fs.openPrivacySettings()} className={ACCENT_BUTTON}>Open Privacy & Security</button>
       </div>
-    </div>
-  )
-}
-
-/* ── Date groups (a date sort, as in Finder) ── */
-
-type ListRow = { kind: 'group'; label: string } | { kind: 'entry'; entry: FileEntry }
-const GROUP_ROW_HEIGHT = 32
-function rowKey(row: ListRow | undefined): string {
-  if (!row) return ''
-  return row.kind === 'group' ? `group:${row.label}` : row.entry.path
-}
-
-/** A group's header in list view: the group's name at the Item rank over
- *  the file area's fill, its line under it, 32px (a row and a bit, so the
- *  groups read apart). */
-function GroupHeaderRow({ label }: { label: string }) {
-  return (
-    <div className="h-8 flex items-end px-2.5 pb-1.5 bg-toolbar edge-b text-xs font-semibold text-fg select-none">
-      {label}
     </div>
   )
 }
