@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { useSettingsStore } from './settingsStore'
+import { useSettingsStore, sortForPath, rememberFolderSort } from './settingsStore'
 
 export type SortKey = 'name' | 'size' | 'modified' | 'created' | 'kind'
 export type SortDir = 'asc' | 'desc'
@@ -54,10 +54,18 @@ let _homePath = '/'
 export function setHomePath(p: string) { _homePath = p }
 function nextTabId(): string { _tabSeq += 1; return `t${_tabSeq}` }
 
+/** A tab arriving at `path`: the folder's own sort comes with it (Finder:
+ *  each folder remembers its sort). */
+function at(cur: Tab, path: string): Pick<Tab, 'path' | 'sortKey' | 'sortDir'> {
+  if (!path) return { path, sortKey: cur.sortKey, sortDir: cur.sortDir }
+  const { key, dir } = sortForPath(path)
+  return { path, sortKey: key, sortDir: dir }
+}
+
 function makeTab(p: string): Tab {
-  // Seed new tabs from the persisted defaults so the user's last-chosen
-  // sort survives app restarts and applies to fresh panes/tabs.
-  const s = useSettingsStore.getState()
+  // Seed new tabs with the folder's own sort, else the persisted default
+  // (the last sort picked anywhere).
+  const sort = sortForPath(p)
   return {
     id: nextTabId(),
     path: p,
@@ -65,8 +73,8 @@ function makeTab(p: string): Tab {
     lastSelected: null,
     history: [p],
     historyIndex: 0,
-    sortKey: s.defaultSortKey,
-    sortDir: s.defaultSortDir,
+    sortKey: sort.key,
+    sortDir: sort.dir,
     tagFilter: null,
   }
 }
@@ -122,7 +130,7 @@ export const usePaneStore = create<PaneStore>((set) => {
         }
         const navigated = (cur: Tab): Tab => {
           const newHistory = [...cur.history.slice(0, cur.historyIndex + 1), newPath]
-          return { ...cur, path: newPath, selection: [], lastSelected: null, history: newHistory, historyIndex: newHistory.length - 1 }
+          return { ...cur, ...at(cur, newPath), selection: [], lastSelected: null, history: newHistory, historyIndex: newHistory.length - 1 }
         }
         const updates = writeActive(s, id, navigated)
         if (s.syncPanes) {
@@ -138,14 +146,14 @@ export const usePaneStore = create<PaneStore>((set) => {
       set((s) => writeActive(s, id, (cur) => {
         if (cur.historyIndex <= 0) return cur
         const newIndex = cur.historyIndex - 1
-        return { ...cur, path: cur.history[newIndex], selection: [], lastSelected: null, historyIndex: newIndex }
+        return { ...cur, ...at(cur, cur.history[newIndex]), selection: [], lastSelected: null, historyIndex: newIndex }
       })),
 
     navigateForward: (id) =>
       set((s) => writeActive(s, id, (cur) => {
         if (cur.historyIndex >= cur.history.length - 1) return cur
         const newIndex = cur.historyIndex + 1
-        return { ...cur, path: cur.history[newIndex], selection: [], lastSelected: null, historyIndex: newIndex }
+        return { ...cur, ...at(cur, cur.history[newIndex]), selection: [], lastSelected: null, historyIndex: newIndex }
       })),
 
     navigateUp: (id) =>
@@ -153,7 +161,7 @@ export const usePaneStore = create<PaneStore>((set) => {
         const parent = cur.path.split('/').slice(0, -1).join('/') || '/'
         if (parent === cur.path) return cur
         const newHistory = [...cur.history.slice(0, cur.historyIndex + 1), parent]
-        return { ...cur, path: parent, selection: [], lastSelected: null, history: newHistory, historyIndex: newHistory.length - 1 }
+        return { ...cur, ...at(cur, parent), selection: [], lastSelected: null, history: newHistory, historyIndex: newHistory.length - 1 }
       })),
 
     setSelection: (id, paths, lastSelected) =>
@@ -175,8 +183,9 @@ export const usePaneStore = create<PaneStore>((set) => {
         const dir: SortDir = cur.sortKey === key
           ? (cur.sortDir === 'asc' ? 'desc' : 'asc')
           : naturalDir
-        // Persist as the new default so the next pane / next session
-        // opens with the same sort.
+        // This folder keeps it (Finder), and it becomes the default for
+        // folders that have no sort of their own yet.
+        rememberFolderSort(cur.path, { key, dir })
         const settings = useSettingsStore.getState()
         settings.set('defaultSortKey', key)
         settings.set('defaultSortDir', dir)

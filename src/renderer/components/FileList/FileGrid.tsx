@@ -8,11 +8,15 @@ import { TagDots } from '../TagDots'
 import { useTagStore, EMPTY_TAGS } from '../../store/tagStore'
 import { readDropPaths } from '../../lib/dragdrop'
 import { GitTag, RENAME_FIELD } from './FileRow'
+import type { EntryGroup } from '../../lib/dateGroups'
 
 type PendingNew = { type: 'folder' | 'file' }
 
 type Props = {
   entries: FileEntry[]
+  /** A date sort's groups (Today, Yesterday, …): a header and a grid each.
+   *  The same entries as `entries`, in the same order. */
+  groups?: EntryGroup[] | null
   selection: string[]
   onSelect: (path: string, mods: { meta: boolean; shift: boolean }) => void
   onOpen: (entry: FileEntry, inNewTab?: boolean) => void
@@ -28,10 +32,46 @@ type Props = {
   onDropOnFolder?: (folderPath: string, sources: string[]) => void
 }
 
-export function FileGrid({ entries, selection, onSelect, onOpen, onRename, onContextMenu, renamingPath, onEditDone, pendingNew, onPendingCommit, onPendingCancel, gitStatusMap, onDragStartItem, onDropOnFolder }: Props) {
+export function FileGrid({ entries, groups, selection, onSelect, onOpen, onRename, onContextMenu, renamingPath, onEditDone, pendingNew, onPendingCommit, onPendingCancel, gitStatusMap, onDragStartItem, onDropOnFolder }: Props) {
+  const tile = (entry: FileEntry) => (
+    <GridTile
+      key={entry.path}
+      entry={entry}
+      selected={selection.includes(entry.path)}
+      onSelect={onSelect}
+      onOpen={onOpen}
+      onRename={onRename}
+      onContextMenu={onContextMenu}
+      startInEdit={renamingPath === entry.path}
+      onEditDone={onEditDone}
+      gitStatus={gitStatusMap?.[entry.name]}
+      onDragStartItem={onDragStartItem}
+      onDropOnFolder={onDropOnFolder}
+    />
+  )
+  const pending = pendingNew && (
+    <PendingTile type={pendingNew.type} onCommit={onPendingCommit} onCancel={onPendingCancel} />
+  )
+
+  if (groups) {
+    // Grouped: each group's name, its line, then its cards in their own
+    // grid; 20px between groups. A new item goes on top, before them all.
+    return (
+      <div className="p-2.5 flex flex-col gap-5">
+        {pending && <div className={GRID_CLASS} style={GRID_STYLE}>{pending}</div>}
+        {groups.map((g) => (
+          <section key={g.label} aria-label={g.label} className="flex flex-col gap-2.5">
+            <h3 className="edge-b pb-1.5 text-xs font-semibold text-fg select-none">{g.label}</h3>
+            <div className={GRID_CLASS} style={GRID_STYLE}>{g.entries.map(tile)}</div>
+          </section>
+        ))}
+      </div>
+    )
+  }
+
   return (
     // Nova cards in a primary grid (gap-3), 10px from the area's edges.
-    <div className="grid gap-3 p-2.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))' }}>
+    <div className={`${GRID_CLASS} p-2.5`} style={GRID_STYLE}>
       {pendingNew && (
         <PendingTile
           type={pendingNew.type}
@@ -39,25 +79,13 @@ export function FileGrid({ entries, selection, onSelect, onOpen, onRename, onCon
           onCancel={onPendingCancel}
         />
       )}
-      {entries.map((entry) => (
-        <GridTile
-          key={entry.path}
-          entry={entry}
-          selected={selection.includes(entry.path)}
-          onSelect={onSelect}
-          onOpen={onOpen}
-          onRename={onRename}
-          onContextMenu={onContextMenu}
-          startInEdit={renamingPath === entry.path}
-          onEditDone={onEditDone}
-          gitStatus={gitStatusMap?.[entry.name]}
-          onDragStartItem={onDragStartItem}
-          onDropOnFolder={onDropOnFolder}
-        />
-      ))}
+      {entries.map(tile)}
     </div>
   )
 }
+
+const GRID_CLASS = 'grid gap-3'
+const GRID_STYLE = { gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))' }
 
 /* ── Cards (Nova › Cards, lists and empty states) ──
    elevated (a step above the file area, Jasper 2026-12-02), the icon or

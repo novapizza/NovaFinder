@@ -51,7 +51,15 @@ type Settings = {
   // The top bar's moon / sun (Settings › Appearance). Off, Appearance shows
   // a Choose theme row instead.
   showThemeButton: boolean
+  // Each folder's own sort, as in Finder: the sort picked in a folder comes
+  // back when the folder opens again. Keyed by path (virtual views by their
+  // own path); a folder without an entry opens with the default sort.
+  // Oldest entries drop past FOLDER_SORTS_MAX.
+  folderSorts: Record<string, FolderSort>
 }
+
+export type FolderSort = { key: SortKey; dir: SortDir }
+export const FOLDER_SORTS_MAX = 1000
 
 export const LIST_COL_MIN = 60
 export const LIST_COL_MAX = 1200
@@ -88,6 +96,7 @@ const DEFAULTS: Settings = {
   customTags: [],
   shortcuts: {},
   showThemeButton: true,
+  folderSorts: {},
 }
 
 // Visibility helpers — opt-out: missing key = visible.
@@ -134,6 +143,7 @@ function persist(s: Settings) {
       customTags: s.customTags,
       shortcuts: s.shortcuts,
       showThemeButton: s.showThemeButton,
+      folderSorts: s.folderSorts,
     }))
   } catch {}
 }
@@ -150,6 +160,24 @@ export const useSettingsStore = create<State>((set) => ({
     return next
   }),
 }))
+
+/** The sort a folder opens with: its own, else the default. */
+export function sortForPath(path: string): FolderSort {
+  const s = useSettingsStore.getState()
+  return s.folderSorts[path] ?? { key: s.defaultSortKey, dir: s.defaultSortDir }
+}
+
+/** Remember a folder's sort. Re-inserted at the end, so the oldest
+ *  (least recently sorted) entries are the ones dropped past the cap. */
+export function rememberFolderSort(path: string, sort: FolderSort) {
+  const s = useSettingsStore.getState()
+  const next = { ...s.folderSorts }
+  delete next[path]
+  next[path] = sort
+  const keys = Object.keys(next)
+  for (let i = 0; i < keys.length - FOLDER_SORTS_MAX; i++) delete next[keys[i]]
+  s.set('folderSorts', next)
+}
 
 // Every window follows a setting changed in another one (multi-window).
 if (typeof window !== 'undefined') {
