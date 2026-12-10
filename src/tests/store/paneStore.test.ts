@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { usePaneStore } from '../../renderer/store/paneStore'
+import { useSettingsStore } from '../../renderer/store/settingsStore'
 
 const pane = (path = '/') => ({
   path,
@@ -190,5 +191,33 @@ describe('paneStore', () => {
       usePaneStore.getState().setTagFilter('left', null)
       expect(usePaneStore.getState().panes.left.tagFilter).toBeNull()
     })
+  })
+})
+
+describe('per-folder sort (Finder)', () => {
+  beforeEach(() => {
+    useSettingsStore.setState({ folderSorts: {}, defaultSortKey: 'name', defaultSortDir: 'asc' })
+  })
+
+  it('brings each folder back with the sort picked there', () => {
+    const s = () => usePaneStore.getState()
+    s().navigateTo('left', '/a')
+    s().setSort('left', 'modified')
+    s().navigateTo('left', '/b')
+    s().setSort('left', 'size')
+    s().navigateBack('left')
+    expect(s().panes.left.path).toBe('/a')
+    expect(s().panes.left.sortKey).toBe('modified')
+    expect(s().panes.left.sortDir).toBe('desc')
+    s().navigateForward('left')
+    expect(s().panes.left.sortKey).toBe('size')
+  })
+
+  it('opens a folder without its own sort with the last one picked', () => {
+    const s = () => usePaneStore.getState()
+    s().navigateTo('left', '/a')
+    s().setSort('left', 'kind')
+    s().navigateTo('left', '/never-sorted')
+    expect(s().panes.left.sortKey).toBe('kind')
   })
 })

@@ -9,6 +9,7 @@ import { GalleryView } from './GalleryView'
 import { parseSmartFolderId, useSmartFoldersStore } from '../../store/smartFoldersStore'
 import { useFileOps } from '../../hooks/useFileOps'
 import { sortEntries } from '../../lib/sort'
+import { groupByDate, isDateSort, type EntryGroup } from '../../lib/dateGroups'
 import { useFileMenu } from '../../hooks/useFileMenu'
 import { useHistoryStore } from '../../store/historyStore'
 import { useSearchStore } from '../../store/searchStore'
@@ -144,15 +145,25 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
   const gridTemplate = listGridTemplate(colWidths)
   const isSearching = !!(searchQuery && searchMode && searchScope === pane.path) && !isVirtualMode
 
+  // A date sort groups by date (Today, Yesterday, … as in Finder) in the
+  // icon view only; the other views keep the plain sorted list. Folders
+  // then sit in their date's group with the files, not split off.
+  const groupsShown = isDateSort(pane.sortKey) && viewMode === 'icon'
+
   const sorted = useMemo(() => {
     const list = isSearching ? searchResults : entries
-    const base = sortEntries(list, pane.sortKey, pane.sortDir, { foldersFirst })
+    const base = sortEntries(list, pane.sortKey, pane.sortDir, { foldersFirst, mixed: groupsShown })
     if (pane.tagFilter) {
       const f = pane.tagFilter as TagColor
       return base.filter((e) => (tagMap[e.path] ?? EMPTY_TAGS).includes(f))
     }
     return base
-  }, [entries, pane.sortKey, pane.sortDir, isSearching, searchResults, pane.tagFilter, tagMap, foldersFirst])
+  }, [entries, pane.sortKey, pane.sortDir, isSearching, searchResults, pane.tagFilter, tagMap, foldersFirst, groupsShown])
+
+  const groups = useMemo<EntryGroup[] | null>(
+    () => (groupsShown ? groupByDate(sorted, pane.sortKey as 'modified' | 'created') : null),
+    [groupsShown, sorted, pane.sortKey],
+  )
 
   useEffect(() => {
     // Match Finder's factory default: open Recents on first launch.
@@ -201,6 +212,26 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
       return Math.max(1, cols)
     }
 
+    // Icons, grouped: Up and Down go to the card straight above or below
+    // on screen (the nearest across, in the next row), since a group's
+    // short last row breaks counting by columns.
+    function verticalNeighbour(path: string, dir: 1 | -1): number {
+      const tiles = Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('[data-path]') ?? [])
+      const from = tiles.find((t) => t.dataset.path === path)
+      if (!from) return -1
+      const a = from.getBoundingClientRect()
+      const cx = a.left + a.width / 2
+      let best: { el: HTMLElement; dy: number; dx: number } | null = null
+      for (const t of tiles) {
+        const r = t.getBoundingClientRect()
+        const dy = (r.top - a.top) * dir
+        if (dy <= 1) continue
+        const dx = Math.abs(r.left + r.width / 2 - cx)
+        if (!best || dy < best.dy - 1 || (Math.abs(dy - best.dy) <= 1 && dx < best.dx)) best = { el: t, dy, dx }
+      }
+      return best ? sorted.findIndex((en) => en.path === best!.el.dataset.path) : -1
+    }
+
     function selectIdx(idx: number) {
       const entry = sorted[idx]
       if (!entry) return
@@ -226,7 +257,11 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
       const anchor = pane.lastSelected ?? pane.selection[pane.selection.length - 1]
       const idx = anchor ? sorted.findIndex((en) => en.path === anchor) : -1
 
-      if (e.key === 'ArrowUp') {
+      if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && groups && viewMode === 'icon' && idx >= 0) {
+        e.preventDefault()
+        const next = verticalNeighbour(sorted[idx].path, e.key === 'ArrowDown' ? 1 : -1)
+        if (next >= 0) selectIdx(next)
+      } else if (e.key === 'ArrowUp') {
         e.preventDefault()
         if (!sorted.length) return
         selectIdx(Math.max(0, idx < 0 ? 0 : idx - cols))
@@ -285,7 +320,7 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
 
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [activePaneId, paneId, sorted, pane.selection, pane.lastSelected, viewMode])
+  }, [activePaneId, paneId, sorted, groups, pane.selection, pane.lastSelected, viewMode])
 
   async function commitPending(name: string) {
     if (!pendingNew) return
@@ -626,6 +661,7 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
         {(viewMode === 'icon' || (viewMode === 'column' && isVirtualMode)) && !error && (
           <FileGrid
             entries={sorted}
+            groups={groups}
             selection={pane.selection}
             onSelect={handleSelect}
             onOpen={handleOpen}
