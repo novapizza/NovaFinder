@@ -123,7 +123,7 @@ export function ContextMenu({ x, y, items, onClose, boundsRef }: Props) {
       tabIndex={-1}
       role="menu"
       onKeyDown={onKeyDown}
-      className={`fixed z-[100] overflow-y-auto outline-none ${MENU_BOX}`}
+      className={`fixed z-[100] overflow-y-auto outline-none ${MENU_BOX} [-webkit-app-region:no-drag]`}
     >
       {items.map((item, i) => {
         if ('separator' in item && item.separator) {

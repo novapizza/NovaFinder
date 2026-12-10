@@ -184,12 +184,18 @@ export function Toolbar({ onRefresh, onNewFolder, onNewFile, theme, onToggleThem
 
       {!foldSort && (
         <div className="flex items-center gap-3">
+          {/* no-drag on the whole control: Segmented lays an absolute
+              overlay (the white copy over the pill) on top of its buttons,
+              and inside the bar's drag region that overlay swallowed the
+              clicks even with pointer-events: none. */}
           {!foldView && (
-            <Segmented
-              value={viewMode}
-              onChange={setViewMode}
-              options={VIEWS.map((v) => ({ key: v.key, icon: v.icon, title: v.title }))}
-            />
+            <div className="flex [-webkit-app-region:no-drag]">
+              <Segmented
+                value={viewMode}
+                onChange={setViewMode}
+                options={VIEWS.map((v) => ({ key: v.key, icon: v.icon, title: v.title }))}
+              />
+            </div>
           )}
           <SortMenu />
         </div>
