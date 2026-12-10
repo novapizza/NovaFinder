@@ -61,6 +61,21 @@ export function listGridTemplate(w: Settings['listColumnWidths']): string {
   return `20px ${w.name}px ${w.modified}px ${w.kind}px ${w.size}px minmax(0,1fr)`
 }
 
+/** Saved list column widths, each one checked: a width that's missing or
+ *  not a number takes its default. Older versions saved no `name` width
+ *  (the Name column took the leftover room), which made the list's grid
+ *  template invalid and stacked every row's cells. */
+function columnWidths(saved: unknown): Settings['listColumnWidths'] {
+  const out = { ...DEFAULTS.listColumnWidths }
+  if (saved && typeof saved === 'object') {
+    for (const k of Object.keys(out) as (keyof typeof out)[]) {
+      const v = (saved as Record<string, unknown>)[k]
+      if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.min(LIST_COL_MAX, Math.max(LIST_COL_MIN, v))
+    }
+  }
+  return out
+}
+
 const DEFAULTS: Settings = {
   windowsStyleSort: true,
   terminalApp: '',
@@ -98,7 +113,8 @@ function load(): Settings {
   try {
     const raw = localStorage.getItem(KEY)
     if (!raw) return DEFAULTS
-    return { ...DEFAULTS, ...JSON.parse(raw) }
+    const saved = JSON.parse(raw)
+    return { ...DEFAULTS, ...saved, listColumnWidths: columnWidths(saved.listColumnWidths) }
   } catch {
     return DEFAULTS
   }
