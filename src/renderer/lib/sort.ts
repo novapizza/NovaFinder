@@ -11,18 +11,20 @@ export function sortEntries(
   entries: FileEntry[],
   key: SortKey,
   dir: SortDir,
-  options: { foldersFirst?: boolean } = {},
+  options: { foldersFirst?: boolean; mixed?: boolean } = {},
 ): FileEntry[] {
-  const { foldersFirst = true } = options
+  // `mixed`: folders and files in one order, no split (a date sort that
+  // groups by date: each folder belongs in its own date's group).
+  const { foldersFirst = true, mixed = false } = options
   const mult = dir === 'asc' ? 1 : -1
   // When sorting by Modified or Created, the user almost always wants
   // the file they just touched / just made at the top — directories
   // grouped above would defeat that. So invert: files first, folders
   // below. This overrides foldersFirst for these two columns only.
-  const filesFirst = key === 'modified' || key === 'created'
+  const filesFirst = !mixed && (key === 'modified' || key === 'created')
   const sorted = [...entries].sort((a, b) => {
     if (filesFirst && a.isDirectory !== b.isDirectory) return a.isDirectory ? 1 : -1
-    if (!filesFirst && foldersFirst && a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
+    if (!mixed && !filesFirst && foldersFirst && a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
 
     switch (key) {
       case 'name':
