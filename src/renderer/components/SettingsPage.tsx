@@ -8,6 +8,8 @@ import { Group, Row, Select, Toggle } from './SettingsRows'
 import { Segmented } from './Segmented'
 import { ColorSwatches } from './ColorSwatches'
 import { previewPicks, savePicks, useThemePicks } from '../hooks/useThemePicks'
+import { useInterfaceSize } from '../hooks/useInterfaceSize'
+import { DEFAULT_INTERFACE_SIZE, INTERFACE_SIZES } from '../../shared/interface-size'
 import {
   ACCENT_PRESETS, DARK_BASE_PRESETS, DEFAULTS, LIGHT_BASE_PRESETS, PRESET_NAMES, clampAccent, clampBase,
   type Theme, type ThemePicks,
@@ -224,11 +226,14 @@ const LIGHT_BASE_SWATCHES = named(LIGHT_BASE_PRESETS)
 const DARK_BASE_SWATCHES = named(DARK_BASE_PRESETS)
 const clampLight = (hex: string) => clampBase(hex, 'light')
 const clampDark = (hex: string) => clampBase(hex, 'dark')
+// Interface size steps as Segmented keys: "1.25" ↔ 1.25, labelled "125%".
+const SIZE_OPTIONS = INTERFACE_SIZES.map((z) => ({ key: String(z), label: `${Math.round(z * 100)}%` }))
 
 function AppearancePage({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: () => void }) {
   const showThemeButton = useSettingsStore((s) => s.showThemeButton)
   const setSetting = useSettingsStore((s) => s.set)
   const picks = useThemePicks()
+  const [interfaceSize, setInterfaceSize] = useInterfaceSize()
 
   // Saved raw; every window restyles. A base for the mode that isn't
   // showing never switches the mode.
@@ -314,6 +319,16 @@ function AppearancePage({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
           </div>
         </Row>
       )}
+      <Row label="Choose interface size" description="Makes text, icons and controls larger.">
+        <div className="flex items-center gap-3 flex-shrink-0">
+          {interfaceSize !== DEFAULT_INTERFACE_SIZE && <ResetButton what="interface size" onClick={() => setInterfaceSize(DEFAULT_INTERFACE_SIZE)} />}
+          <Segmented<string>
+            value={String(interfaceSize)}
+            onChange={(k) => setInterfaceSize(Number(k))}
+            options={SIZE_OPTIONS}
+          />
+        </div>
+      </Row>
     </Group>
   )
 }

@@ -4,6 +4,10 @@ import { registerFsHandlers } from './ipc/fs'
 import { registerWatcherHandlers, stopAllWatchers } from './ipc/watcher'
 import { registerTagsHandlers } from './ipc/tags'
 import { setupUpdater } from './update'
+import {
+  attachInterfaceSize, getInterfaceSize, interfaceSizeWindowOptions, registerInterfaceSize, setInterfaceSize, stepInterface,
+} from './interface-size'
+import { DEFAULT_INTERFACE_SIZE, INTERFACE_SIZES } from '../shared/interface-size'
 import { COMMANDS, resolveAccel, type CommandId, type ShortcutOverrides } from '../shared/commands'
 import { WINDOW_BACKGROUND, validPick, type Theme } from '../shared/theme-colors'
 
@@ -75,6 +79,8 @@ function sendToFocused(channel: string, ...args: unknown[]) {
 
 function buildMenu() {
   const isMac = process.platform === 'darwin'
+  const atMax = getInterfaceSize() === INTERFACE_SIZES[INTERFACE_SIZES.length - 1]
+  const atMin = getInterfaceSize() === INTERFACE_SIZES[0]
 
   // A File-menu item for a remappable command. The accelerator is shown for
   // discoverability but NOT registered (registerAccelerator: false) — the
@@ -170,7 +176,27 @@ function buildMenu() {
         { role: 'reload' },
         { role: 'forceReload' },
         { type: 'separator' },
-        { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' },
+        // Interface size (Settings › Appearance): the roles' keys, stepping
+        // through the setting's sizes and stopping at the ends. Zoom In and
+        // Zoom Out keep the roles' labels; Reset Zoom is the Nova apps' name
+        // for Actual Size (Jasper, 2026-12-11).
+        // ⌘= is ⌘+ without Shift, hidden like the roles' own second key.
+        {
+          label: 'Reset Zoom',
+          accelerator: 'CommandOrControl+0',
+          enabled: getInterfaceSize() !== DEFAULT_INTERFACE_SIZE,
+          click: () => setInterfaceSize(DEFAULT_INTERFACE_SIZE),
+        },
+        { label: 'Zoom In', accelerator: 'CommandOrControl+Plus', enabled: !atMax, click: () => stepInterface(1) },
+        {
+          label: 'Zoom In',
+          accelerator: 'CommandOrControl+=',
+          enabled: !atMax,
+          visible: false,
+          acceleratorWorksWhenHidden: true,
+          click: () => stepInterface(1),
+        },
+        { label: 'Zoom Out', accelerator: 'CommandOrControl+-', enabled: !atMin, click: () => stepInterface(-1) },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],
@@ -202,11 +228,10 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
-    minWidth: 800,
-    minHeight: 500,
+    // Minimum size (800 x 500 at 100%) and the traffic lights, centred on
+    // the 53px top bar (Nova › Window chrome), both follow the interface size.
+    ...interfaceSizeWindowOptions(),
     titleBarStyle: 'hiddenInset',
-    // Centred on the 53px top bar (Nova › Window chrome), like Lumia.
-    trafficLightPosition: { x: 20, y: 19 },
     backgroundColor: currentBackground ?? WINDOW_BACKGROUND[currentTheme ?? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')],
     show: false,
     webPreferences: {
@@ -216,8 +241,11 @@ function createWindow() {
       // Disable webSecurity only in dev (localhost renderer can't load file:// otherwise).
       // Production renderer loads from file:// so same-origin policy works natively.
       webSecurity: !process.env['ELECTRON_RENDERER_URL'],
+      zoomFactor: getInterfaceSize(),
     },
   })
+
+  attachInterfaceSize(win)
 
   win.once('ready-to-show', () => win.show())
 
@@ -240,6 +268,7 @@ app.whenReady().then(() => {
   // Watcher IPC is registered once for the whole app (handlers are global);
   // each window subscribes via its own webContents.
   registerWatcherHandlers()
+  registerInterfaceSize(buildMenu)
   buildMenu()
   createWindow()
   setupUpdater()
