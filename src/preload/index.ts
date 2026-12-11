@@ -120,6 +120,15 @@ contextBridge.exposeInMainWorld('fs', {
   // scroll bars) and new windows' background follow it. `background` is the
   // window background with the custom base (Settings › Appearance).
   setTheme: (theme: 'light' | 'dark', background: string) => ipcRenderer.send('theme:set', theme, background),
+  // Interface size (Settings › Appearance): the main process owns it and
+  // tells every window when it changes.
+  getInterfaceSize: (): Promise<number> => ipcRenderer.invoke('interfaceSize:get'),
+  setInterfaceSize: (factor: number) => ipcRenderer.send('interfaceSize:set', factor),
+  onInterfaceSize: (cb: (factor: number) => void) => {
+    const handler = (_e: unknown, factor: number) => cb(factor)
+    ipcRenderer.on('interfaceSize:changed', handler)
+    return () => ipcRenderer.removeListener('interfaceSize:changed', handler)
+  },
   // A window drag started from the page (the top bar while the search is
   // open); the main process follows the cursor until drag-end.
   windowDragStart: () => ipcRenderer.send('window:drag-start'),
@@ -210,6 +219,9 @@ declare global {
       onCheckUpdate(cb: () => void): () => void
       setMenuShortcuts(overrides: Record<string, string>): void
       setTheme(theme: 'light' | 'dark', background: string): void
+      getInterfaceSize(): Promise<number>
+      setInterfaceSize(factor: number): void
+      onInterfaceSize(cb: (factor: number) => void): () => void
       setViewState(state: { showHidden: boolean; showPreview: boolean }): void
       windowDragStart(): void
       windowDragEnd(): void
