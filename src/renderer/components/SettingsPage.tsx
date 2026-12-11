@@ -13,7 +13,7 @@ import {
   type Theme, type ThemePicks,
 } from '../../shared/theme-colors'
 import { OnStrip } from './OnStrip'
-import { ACCENT_BUTTON, BUTTON, DANGER_ICON_BUTTON, ICON_BUTTON_FRAME, TEXT_FIELD } from './button-classes'
+import { ACCENT_BUTTON, BUTTON, DANGER_ICON_BUTTON, ICON_BUTTON, ICON_BUTTON_FRAME, TEXT_FIELD } from './button-classes'
 
 /* Settings (Nova › Settings; STYLEGUIDE.md › Settings): a page in place of
    the file area. A nav column at the left (the list of pages), and every
@@ -142,9 +142,15 @@ function Section({ page, children }: { page: Page; children: ReactNode }) {
   )
 }
 
-/** The framed Reset button a row gets once it differs from its default. */
-function ResetButton({ onClick, label = 'Reset' }: { onClick: () => void; label?: string }) {
-  return <button onClick={onClick} className={BUTTON}>{label}</button>
+/** The framed Reset button a row gets once it differs from its default
+ *  (Nova › Settings): a 32px icon button, tooltip "Reset". `what` names the
+ *  setting for screen readers: "Reset accent to default". */
+function ResetButton({ onClick, what }: { onClick: () => void; what: string }) {
+  return (
+    <button onClick={onClick} data-tip="Reset" aria-label={`Reset ${what} to default`} className={ICON_BUTTON}>
+      <Icon name="reset" className="text-[16px]" />
+    </button>
+  )
 }
 
 /* ── General ── */
@@ -177,7 +183,7 @@ function GeneralPage() {
       <Row label="Open folders in" description="The app that Open in Terminal (⌥⌘T) uses.">
         <div className="flex items-center gap-3 flex-shrink-0">
           {terminalApp !== '' && (
-            <ResetButton onClick={() => { setSetting('terminalApp', ''); setMode('preset'); setCustom('') }} />
+            <ResetButton what="terminal app" onClick={() => { setSetting('terminalApp', ''); setMode('preset'); setCustom('') }} />
           )}
           {mode === 'custom' && (
             <input
@@ -247,7 +253,7 @@ function AppearancePage({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
     <Group>
       <Row label="Show theme button" description="Switches light and dark in the top bar.">
         <div className="flex items-center gap-3 flex-shrink-0">
-          {!showThemeButton && <ResetButton onClick={() => setSetting('showThemeButton', true)} />}
+          {!showThemeButton && <ResetButton what="theme button" onClick={() => setSetting('showThemeButton', true)} />}
           <Toggle label="Show theme button" checked={showThemeButton} onChange={(v) => setSetting('showThemeButton', v)} />
         </div>
       </Row>
@@ -262,7 +268,7 @@ function AppearancePage({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
       )}
       <Row label="Choose accent" description="Selected files, on states and main buttons.">
         <div className="flex items-center gap-3 flex-shrink-0">
-          {picks.accent !== null && <ResetButton onClick={() => pick('accent', null)} />}
+          {picks.accent !== null && <ResetButton what="accent" onClick={() => pick('accent', null)} />}
           <ColorSwatches
             kind="accent"
             label="accent"
@@ -278,7 +284,7 @@ function AppearancePage({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
       {theme === 'light' ? (
         <Row label="Choose light base" description="Tints the window in light mode.">
           <div className="flex items-center gap-3 flex-shrink-0">
-            {picks.lightBase !== null && <ResetButton onClick={() => pick('lightBase', null)} />}
+            {picks.lightBase !== null && <ResetButton what="light base" onClick={() => pick('lightBase', null)} />}
             <ColorSwatches
               kind="light"
               label="light base"
@@ -294,7 +300,7 @@ function AppearancePage({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
       ) : (
         <Row label="Choose dark base" description="Tints the window in dark mode.">
           <div className="flex items-center gap-3 flex-shrink-0">
-            {picks.darkBase !== null && <ResetButton onClick={() => pick('darkBase', null)} />}
+            {picks.darkBase !== null && <ResetButton what="dark base" onClick={() => pick('darkBase', null)} />}
             <ColorSwatches
               kind="dark"
               label="dark base"
@@ -529,7 +535,7 @@ function TagRow({
       </div>
       <div className="flex items-center gap-3 flex-shrink-0">
         {isRenamed && !editing && (
-          <ResetButton onClick={() => { setDraft(defaultLabel); onLabelReset() }} />
+          <ResetButton what={`name of ${defaultLabel}`} onClick={() => { setDraft(defaultLabel); onLabelReset() }} />
         )}
         <span data-tip="Sidebar" className="inline-flex">
           <Toggle label={`Show ${resolvedLabel} in sidebar`} checked={inSidebar} onChange={onToggleSidebar} />
@@ -656,7 +662,7 @@ function ShortcutsPage({ recordingRef }: { recordingRef: React.MutableRefObject<
             <Row key={c.id} label={COMMAND_LABEL[c.id]} description={description}>
               <div className="flex items-center gap-3 flex-shrink-0">
                 {isOverridden && !isRec && (
-                  <ResetButton onClick={() => resetOne(c.id)} />
+                  <ResetButton what={`shortcut for ${COMMAND_LABEL[c.id]}`} onClick={() => resetOne(c.id)} />
                 )}
                 {isRec ? (
                   <button
@@ -718,7 +724,7 @@ function AdvancedPage() {
       <Row label="Sort folders first" description="Keeps folders above files in every list, like Windows Explorer.">
         <div className="flex items-center gap-3 flex-shrink-0">
           {/* The default is on (settingsStore DEFAULTS). */}
-          {!windowsStyleSort && <ResetButton onClick={() => setSetting('windowsStyleSort', true)} />}
+          {!windowsStyleSort && <ResetButton what="folder sorting" onClick={() => setSetting('windowsStyleSort', true)} />}
           <Toggle label="Sort folders first" checked={windowsStyleSort} onChange={(v) => setSetting('windowsStyleSort', v)} />
         </div>
       </Row>
