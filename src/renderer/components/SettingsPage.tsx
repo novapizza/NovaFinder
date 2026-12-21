@@ -8,12 +8,14 @@ import { Group, Row, Select, Toggle } from './SettingsRows'
 import { Segmented } from './Segmented'
 import { ColorSwatches } from './ColorSwatches'
 import { previewPicks, savePicks, useThemePicks } from '../hooks/useThemePicks'
+import { useInterfaceSize } from '../hooks/useInterfaceSize'
+import { DEFAULT_INTERFACE_SIZE, INTERFACE_SIZES } from '../../shared/interface-size'
 import {
   ACCENT_PRESETS, DARK_BASE_PRESETS, DEFAULTS, LIGHT_BASE_PRESETS, PRESET_NAMES, clampAccent, clampBase,
   type Theme, type ThemePicks,
 } from '../../shared/theme-colors'
 import { OnStrip } from './OnStrip'
-import { ACCENT_BUTTON, BUTTON, DANGER_ICON_BUTTON, ICON_BUTTON_FRAME, TEXT_FIELD } from './button-classes'
+import { ACCENT_BUTTON, BUTTON, DANGER_ICON_BUTTON, ICON_BUTTON, ICON_BUTTON_FRAME, TEXT_FIELD } from './button-classes'
 
 /* Settings (Nova › Settings; STYLEGUIDE.md › Settings): a page in place of
    the file area. A nav column at the left (the list of pages), and every
@@ -142,9 +144,15 @@ function Section({ page, children }: { page: Page; children: ReactNode }) {
   )
 }
 
-/** The framed Reset button a row gets once it differs from its default. */
-function ResetButton({ onClick, label = 'Reset' }: { onClick: () => void; label?: string }) {
-  return <button onClick={onClick} className={BUTTON}>{label}</button>
+/** The framed Reset button a row gets once it differs from its default
+ *  (Nova › Settings): a 32px icon button, tooltip "Reset". `what` names the
+ *  setting for screen readers: "Reset accent to default". */
+function ResetButton({ onClick, what }: { onClick: () => void; what: string }) {
+  return (
+    <button onClick={onClick} data-tip="Reset" aria-label={`Reset ${what} to default`} className={ICON_BUTTON}>
+      <Icon name="reset" className="text-[16px]" />
+    </button>
+  )
 }
 
 /* ── General ── */
@@ -177,7 +185,7 @@ function GeneralPage() {
       <Row label="Open folders in" description="The app that Open in Terminal (⌥⌘T) uses.">
         <div className="flex items-center gap-3 flex-shrink-0">
           {terminalApp !== '' && (
-            <ResetButton onClick={() => { setSetting('terminalApp', ''); setMode('preset'); setCustom('') }} />
+            <ResetButton what="terminal app" onClick={() => { setSetting('terminalApp', ''); setMode('preset'); setCustom('') }} />
           )}
           {mode === 'custom' && (
             <input
@@ -218,11 +226,14 @@ const LIGHT_BASE_SWATCHES = named(LIGHT_BASE_PRESETS)
 const DARK_BASE_SWATCHES = named(DARK_BASE_PRESETS)
 const clampLight = (hex: string) => clampBase(hex, 'light')
 const clampDark = (hex: string) => clampBase(hex, 'dark')
+// Interface size steps as Segmented keys: "1.25" ↔ 1.25, labelled "125%".
+const SIZE_OPTIONS = INTERFACE_SIZES.map((z) => ({ key: String(z), label: `${Math.round(z * 100)}%` }))
 
 function AppearancePage({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: () => void }) {
   const showThemeButton = useSettingsStore((s) => s.showThemeButton)
   const setSetting = useSettingsStore((s) => s.set)
   const picks = useThemePicks()
+  const [interfaceSize, setInterfaceSize] = useInterfaceSize()
 
   // Saved raw; every window restyles. A base for the mode that isn't
   // showing never switches the mode.
@@ -247,7 +258,7 @@ function AppearancePage({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
     <Group>
       <Row label="Show theme button" description="Switches light and dark in the top bar.">
         <div className="flex items-center gap-3 flex-shrink-0">
-          {!showThemeButton && <ResetButton onClick={() => setSetting('showThemeButton', true)} />}
+          {!showThemeButton && <ResetButton what="theme button" onClick={() => setSetting('showThemeButton', true)} />}
           <Toggle label="Show theme button" checked={showThemeButton} onChange={(v) => setSetting('showThemeButton', v)} />
         </div>
       </Row>
@@ -262,7 +273,7 @@ function AppearancePage({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
       )}
       <Row label="Choose accent" description="Selected files, on states and main buttons.">
         <div className="flex items-center gap-3 flex-shrink-0">
-          {picks.accent !== null && <ResetButton onClick={() => pick('accent', null)} />}
+          {picks.accent !== null && <ResetButton what="accent" onClick={() => pick('accent', null)} />}
           <ColorSwatches
             kind="accent"
             label="accent"
@@ -278,7 +289,7 @@ function AppearancePage({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
       {theme === 'light' ? (
         <Row label="Choose light base" description="Tints the window in light mode.">
           <div className="flex items-center gap-3 flex-shrink-0">
-            {picks.lightBase !== null && <ResetButton onClick={() => pick('lightBase', null)} />}
+            {picks.lightBase !== null && <ResetButton what="light base" onClick={() => pick('lightBase', null)} />}
             <ColorSwatches
               kind="light"
               label="light base"
@@ -294,7 +305,7 @@ function AppearancePage({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
       ) : (
         <Row label="Choose dark base" description="Tints the window in dark mode.">
           <div className="flex items-center gap-3 flex-shrink-0">
-            {picks.darkBase !== null && <ResetButton onClick={() => pick('darkBase', null)} />}
+            {picks.darkBase !== null && <ResetButton what="dark base" onClick={() => pick('darkBase', null)} />}
             <ColorSwatches
               kind="dark"
               label="dark base"
@@ -308,6 +319,16 @@ function AppearancePage({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
           </div>
         </Row>
       )}
+      <Row label="Choose interface size" description="Makes text, icons and controls larger.">
+        <div className="flex items-center gap-3 flex-shrink-0">
+          {interfaceSize !== DEFAULT_INTERFACE_SIZE && <ResetButton what="interface size" onClick={() => setInterfaceSize(DEFAULT_INTERFACE_SIZE)} />}
+          <Segmented<string>
+            value={String(interfaceSize)}
+            onChange={(k) => setInterfaceSize(Number(k))}
+            options={SIZE_OPTIONS}
+          />
+        </div>
+      </Row>
     </Group>
   )
 }
@@ -529,7 +550,7 @@ function TagRow({
       </div>
       <div className="flex items-center gap-3 flex-shrink-0">
         {isRenamed && !editing && (
-          <ResetButton onClick={() => { setDraft(defaultLabel); onLabelReset() }} />
+          <ResetButton what={`name of ${defaultLabel}`} onClick={() => { setDraft(defaultLabel); onLabelReset() }} />
         )}
         <span data-tip="Sidebar" className="inline-flex">
           <Toggle label={`Show ${resolvedLabel} in sidebar`} checked={inSidebar} onChange={onToggleSidebar} />
@@ -656,7 +677,7 @@ function ShortcutsPage({ recordingRef }: { recordingRef: React.MutableRefObject<
             <Row key={c.id} label={COMMAND_LABEL[c.id]} description={description}>
               <div className="flex items-center gap-3 flex-shrink-0">
                 {isOverridden && !isRec && (
-                  <ResetButton onClick={() => resetOne(c.id)} />
+                  <ResetButton what={`shortcut for ${COMMAND_LABEL[c.id]}`} onClick={() => resetOne(c.id)} />
                 )}
                 {isRec ? (
                   <button
@@ -718,7 +739,7 @@ function AdvancedPage() {
       <Row label="Sort folders first" description="Keeps folders above files in every list, like Windows Explorer.">
         <div className="flex items-center gap-3 flex-shrink-0">
           {/* The default is on (settingsStore DEFAULTS). */}
-          {!windowsStyleSort && <ResetButton onClick={() => setSetting('windowsStyleSort', true)} />}
+          {!windowsStyleSort && <ResetButton what="folder sorting" onClick={() => setSetting('windowsStyleSort', true)} />}
           <Toggle label="Sort folders first" checked={windowsStyleSort} onChange={(v) => setSetting('windowsStyleSort', v)} />
         </div>
       </Row>
