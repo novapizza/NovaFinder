@@ -169,3 +169,29 @@ test('shortcuts and folders only take an icon from a local file', async ({ app, 
   ])
   expect(of).toEqual([0, 0, 0, 0, -1, -1, -1])
 })
+
+test('a planted desktop.ini or autorun.inf in a main folder is not followed', async ({ app, firstWindow, workspace }) => {
+  const dir = join(workspace, 'subdir')
+  await app.evaluate(({ app: a }, p) => a.setPath('downloads', p), dir)
+  const ask = () => firstWindow.evaluate(async (p) => (await window.fs.fileIcons([{ ext: '', isDirectory: true, path: p }])).of[0], dir)
+  const ini = (name: string, icon: string) => writeFileSync(join(dir, name), `[.ShellClassInfo]\r\nIconResource=${icon}\r\n`)
+  expect(await ask()).toBe(0)
+  ini('desktop.ini', '%SystemRoot%\\system32\\imageres.dll,-184')
+  expect(await ask()).toBe(0)
+  ini('autorun.inf', '\\\\localhost\\nova-none\\a.ico')
+  expect(await ask()).toBe(-1)
+  ini('autorun.inf', 'a.ico')
+  ini('desktop.ini', '//localhost/nova-none/a.ico,0')
+  expect(await ask()).toBe(-1)
+})
+
+test('a hostile shortcut file cannot hang the app', async ({ firstWindow, workspace }) => {
+  const url = join(workspace, 'slow.url')
+  for (const text of [`IconFile=a${' '.repeat(60_000)}b"c`, '\n'.repeat(60_000), `IconFile=a${' \t'.repeat(500)}b`]) {
+    writeFileSync(url, text)
+    const started = Date.now()
+    const of = await firstWindow.evaluate(async (p) => (await window.fs.fileIcons([{ ext: 'url', isDirectory: false, path: p }])).of, url)
+    expect(of).toEqual([-1])
+    expect(Date.now() - started).toBeLessThan(1000)
+  }
+})

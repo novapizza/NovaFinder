@@ -212,30 +212,61 @@ async function iconFile(p: string): Promise<ShellItem | null> {
   return isFile ? { path: p, folder: false, byType: false } : null
 }
 
+/** A small settings file's text (.url, desktop.ini, autorun.inf). */
+async function readIni(file: string): Promise<string> {
+  if ((await fs.stat(file)).size > 64 * 1024) throw new Error('Too big for a settings file')
+  const raw = await fs.readFile(file)
+  return raw.toString(raw[0] === 0xff && raw[1] === 0xfe ? 'utf16le' : 'utf8')
+}
+
 /** The icon file a .url or desktop.ini names, as a full path. Only a file's
- *  first icon: the shell can't be asked for another by path. */
+ *  first icon: the shell can't be asked for another by path. Plain string
+ *  steps, so no odd line can make a pattern run for ages. */
 async function iconNamedIn(ini: string): Promise<string | null> {
   try {
-    if ((await fs.stat(ini)).size > 64 * 1024) return null
-    const raw = await fs.readFile(ini)
-    const text = raw.toString(raw[0] === 0xff && raw[1] === 0xfe ? 'utf16le' : 'utf8')
-    const named = /^\s*Icon(?:Resource|File)\s*=\s*"?([^"\r\n]+?)"?\s*(?:,\s*0\s*)?$/im.exec(text)?.[1]
-    if (!named || (/^\s*IconIndex\s*=\s*(-?\d+)/im.exec(text)?.[1] ?? '0') !== '0') return null
+    const values = new Map<string, string>()
+    for (const line of (await readIni(ini)).split('\n')) {
+      const eq = line.indexOf('=')
+      if (eq > 0 && line.length <= 1024) values.set(line.slice(0, eq).trim().toLowerCase(), line.slice(eq + 1).trim())
+    }
+    let named = values.get('iconresource') ?? values.get('iconfile') ?? ''
+    let index = values.get('iconindex') ?? '0'
+    const comma = named.lastIndexOf(',')
+    if (comma > 0) { index = named.slice(comma + 1).trim(); named = named.slice(0, comma).trim() }
+    named = named.replaceAll('"', '')
+    if (!named || index !== '0') return null
     return path.win32.resolve(path.dirname(ini), named.replace(/%([^%]+)%/g, (all, name) => process.env[name] ?? all))
   } catch {
     return null
   }
 }
 
+/** Whether the shell can read a folder's or drive's own icon without leaving
+ *  this computer. A desktop.ini unpacked into Downloads, or the autorun.inf
+ *  of a USB stick or disc image, could name a server or another shell item. */
+async function staysLocal(dir: string): Promise<boolean> {
+  const safe = await Promise.all(['desktop.ini', 'autorun.inf'].map(async (name) => {
+    try {
+      const text = (await readIni(path.join(dir, name))).replaceAll('\0', '')
+      return !/[\\/]{2}|clsid/i.test(text)
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'ENOENT'
+    }
+  }))
+  return safe.every(Boolean)
+}
+
 /** What to ask the shell for an item's own icon; null if it has none.
- *  Shortcuts and desktop.ini files are never handed to the shell: a
- *  downloaded one can put its icon on any server, and Windows would sign in
- *  there just to draw it. They're read here, and only local files used. */
+ *  A downloaded shortcut or desktop.ini can put its icon on any server, and
+ *  Windows would sign in there just to draw it. So they're read here, and
+ *  the shell only gets local files, drives and the user's main folders. */
 async function ownIcon(p: string, isDirectory: boolean): Promise<ShellItem | null> {
   if (!LOCAL.test(p)) return null
   if (isDirectory) {
     const { cloud: _cloud, ...known } = windowsSpecialPaths()
-    if (p.length === 3 || Object.values(known).includes(p)) return { path: p, folder: true, byType: false }
+    if (p.length === 3 || Object.values(known).includes(p)) {
+      return await staysLocal(p) ? { path: p, folder: true, byType: false } : null
+    }
     const named = await iconNamedIn(path.join(p, 'desktop.ini'))
     return named ? iconFile(named) : null
   }
