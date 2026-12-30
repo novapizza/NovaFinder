@@ -7,6 +7,7 @@ import os from 'os'
 import { promisify } from 'util'
 import { THIS_PC } from '../../shared/paths'
 import type { FileEntry, Volume } from './fs'
+import { assertRestoreTarget, safeInQuotes } from './guards'
 
 // Everything only Windows needs: drives, Explorer's Quick access, hidden
 // files, the Recycle Bin, zip, and the clipboard. Windows ships no command
@@ -146,12 +147,13 @@ const hiddenReads = new Map<string, Promise<Set<string>>>()
  *  (hidden + system: desktop.ini, old junctions) stay out, as in Explorer.
  *  Reads of the same folder at the same moment share one run. */
 export function hiddenNames(dir: string, showHidden: boolean): Promise<Set<string>> {
+  if (!safeInQuotes(dir)) return Promise.resolve(new Set())
   const key = `${showHidden}|${dir}`
   const running = hiddenReads.get(key)
   if (running) return running
   const read = new Promise<Set<string>>((resolve) => {
-    // /u: UTF-16 output. The folder goes in through the environment, where
-    // cmd takes it literally inside the quotes.
+    // /u: UTF-16 output. cmd fills in the variable before it reads the line,
+    // so the path is only literal while it can't close the quotes (above).
     execFile(
       path.join(SYSTEM32, 'cmd.exe'),
       ['/d', '/u', '/c', `dir /a:${showHidden ? 'hs' : 'h'} /b "%NOVA_DIR%"`],
@@ -285,6 +287,7 @@ export async function restoreRecycled(paths: string[]): Promise<string[]> {
     const info = isRecycled(p) ? await readInfo(infoFileOf(p)) : null
     if (!info) { failed.push(`${path.basename(p)}: not in the Recycle Bin`); continue }
     const name = path.basename(info.original)
+    try { assertRestoreTarget(p, info.original) } catch (e) { failed.push(`${name}: ${(e as Error).message}`); continue }
     if (fsSync.existsSync(info.original)) { failed.push(`${name}: an item with that name is already there`); continue }
     try {
       await fs.mkdir(path.dirname(info.original), { recursive: true })
@@ -353,11 +356,17 @@ finally { $zip.Dispose(); if (-not $ok) { [IO.File]::Delete($in.dest) } }`, { de
 }
 
 /** Extract into `dir`, replacing files that are already there (like the
- *  Mac's `unzip -o`). An entry that points outside `dir` stops it. */
+ *  Mac's `unzip -o`). An entry that points outside `dir` stops it. Files
+ *  from a downloaded zip keep its "from the internet" mark, which is what
+ *  makes SmartScreen and Office's Protected View check them. */
 export async function unzipTo(zipPath: string, dir: string) {
   await powershell(`
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $root = [IO.Path]::GetFullPath($in.dir).TrimEnd('\\') + '\\'
+$mark = $null
+if (Get-Item -LiteralPath $in.zip -Stream Zone.Identifier -ErrorAction SilentlyContinue) {
+  $mark = Get-Content -LiteralPath $in.zip -Stream Zone.Identifier -Raw
+}
 $zip = [IO.Compression.ZipFile]::OpenRead($in.zip)
 try {
   foreach ($e in $zip.Entries) {
@@ -366,6 +375,10 @@ try {
     if ($e.FullName -match '[\\\\/]$') { [void][IO.Directory]::CreateDirectory($to); continue }
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
     [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $to, $true)
+    if ($mark) {
+      try { Set-Content -LiteralPath $to -Stream Zone.Identifier -Value $mark -NoNewline }
+      catch { [IO.File]::Delete($to); throw }
+    }
   }
 } finally { $zip.Dispose() }`, { zip: zipPath, dir })
 }
@@ -448,8 +461,9 @@ export async function openTerminal(dir: string, appName: string) {
   // lstat: wt.exe is an app alias, which existsSync can't follow.
   const hasWt = !appName && await fs.lstat(wt).then(() => true, () => false)
   const program = appName ? await findProgram(appName) : hasWt ? wt : POWERSHELL
-  // `start` gives console programs their own window. The path goes in
-  // through the environment, so no character in it is read as a command.
+  if (!safeInQuotes(program)) throw new Error("That isn't a valid app path")
+  // `start` gives console programs their own window. Inside the quotes no
+  // character of the path is read as a command.
   await new Promise<void>((resolve, reject) => {
     execFile(
       path.join(SYSTEM32, 'cmd.exe'),

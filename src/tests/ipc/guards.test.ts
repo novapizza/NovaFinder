@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest'
-import { assertItem, assertName } from '../../main/ipc/guards'
+import { assertItem, assertName, assertRestoreTarget, safeInQuotes } from '../../main/ipc/guards'
 
 // Pure checks: nothing here touches the disk.
 describe('guards', () => {
@@ -20,6 +20,20 @@ describe('guards', () => {
   it('refuses virtual and relative paths, anywhere in the list', () => {
     expect(() => assertItem('/tmp/a', '__nova:this-pc\\new')).toThrow("can't do that")
     expect(() => assertItem('')).toThrow("can't do that")
+  })
+
+  it('knows what could break out of quotes in cmd', () => {
+    expect(safeInQuotes('C:\\R&D 100% (a)^b')).toBe(true)
+    for (const s of ['C:\\x" & calc & "', 'C:\\a\nb', 'C:\\a\0']) expect(safeInQuotes(s)).toBe(false)
+  })
+
+  it('restores only to a proper path on the same drive', () => {
+    const item = 'E:\\$Recycle.Bin\\S-1-5-21-1\\$RABC.txt'
+    expect(() => assertRestoreTarget(item, 'E:\\Work\\Tệp.txt')).not.toThrow()
+    expect(() => assertRestoreTarget(item, 'e:\\a.txt')).not.toThrow()
+    for (const bad of [
+      'C:\\Users\\l\\Start Menu\\Startup\\x.exe', '\\\\host\\share\\x', '\\\\?\\E:\\x', 'E:\\a\\..\\b', 'E:\\', 'E:x', 'x.txt', '', 'E:\\a.txt:s',
+    ]) expect(() => assertRestoreTarget(item, bad), bad).toThrow()
   })
 
   it('refuses names Windows cannot store, on Windows only', () => {

@@ -37,10 +37,9 @@ async function visibleEntries(dirPath: string, showHidden: boolean): Promise<fsS
     const entries = await fs.readdir(dirPath, { withFileTypes: true })
     return showHidden ? entries : entries.filter((e) => !e.name.startsWith('.'))
   }
-  const [entries, hidden] = await Promise.all([
-    fs.readdir(dirPath, { withFileTypes: true }),
-    win.hiddenNames(dirPath, showHidden),
-  ])
+  // In this order: only a folder that exists is looked up.
+  const entries = await fs.readdir(dirPath, { withFileTypes: true })
+  const hidden = await win.hiddenNames(dirPath, showHidden)
   return entries.filter((e) => !hidden.has(e.name))
 }
 

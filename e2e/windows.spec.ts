@@ -97,3 +97,26 @@ test('Open in Terminal never runs a program from the folder itself', async ({ fi
   await expect.poll(() => existsSync(join(workspace, 'picked.txt'))).toBe(true)
   expect(existsSync(join(workspace, 'planted.txt'))).toBe(false)
 })
+
+test('a pasted path with quotes in it runs nothing', async ({ firstWindow, workspace }) => {
+  const mark = join(workspace, 'injected.txt')
+  const errors = await firstWindow.evaluate(async ([dir, file]) => {
+    const err = (p: Promise<unknown>) => p.then(() => 'done', (e) => String(e))
+    const evil = `${dir}" & echo x> "${file}`
+    return [await err(window.fs.readdir(evil)), await err(window.fs.openInTerminal(dir, evil))]
+  }, [workspace, mark])
+  expect(errors[0]).toContain('ENOENT')
+  expect(errors[1]).toContain("isn't a valid app path")
+  expect(existsSync(mark)).toBe(false)
+})
+
+test('files from a downloaded zip keep the internet mark', async ({ firstWindow, workspace }) => {
+  const zip = await firstWindow.evaluate((p) => window.fs.zip([p]), join(workspace, 'beta.txt'))
+  const extract = () => firstWindow.evaluate((z) => window.fs.unzip(z), zip)
+  await extract()
+  expect(existsSync(join(workspace, 'beta.txt:Zone.Identifier'))).toBe(false)
+  writeFileSync(`${zip}:Zone.Identifier`, '[ZoneTransfer]\r\nZoneId=3\r\n')
+  await extract()
+  expect(readFileSync(join(workspace, 'beta.txt'), 'utf8')).toBe('beta contents')
+  expect(readFileSync(join(workspace, 'beta.txt:Zone.Identifier'), 'utf8')).toContain('ZoneId=3')
+})
