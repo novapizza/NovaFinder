@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { SpecialPaths } from '../../../preload'
+import type { Volume } from '../../../main/ipc/fs'
 import { usePaneStore } from '../../store/paneStore'
 import { useTagStore, tagPath, parseTagColor } from '../../store/tagStore'
 import { useRecentsStore, RECENTS_PATH } from '../../store/recentsStore'
@@ -12,6 +13,8 @@ import { toastError } from '../../lib/toast'
 import { Dialog } from '../Dialog'
 import { BUTTON, DANGER_FILL_BUTTON } from '../button-classes'
 import { DiskUsage } from './DiskUsage'
+import { THIS_PC, basename, isInside } from '../../../shared/paths'
+import { IS_MAC, TRASH_NAME, modKey } from '../../../shared/platform'
 import { ICloudOffModal } from '../ICloudOffModal'
 
 type Item = { label: string; path: string; icon: IconName; id: SidebarItemId }
@@ -35,7 +38,8 @@ export function Sidebar() {
   const currentPath = panes[activePaneId].path
   const tagFilter = panes[activePaneId].tagFilter
   const [paths, setPaths] = useState<SpecialPaths | null>(null)
-  const [volumes, setVolumes] = useState<string[]>([])
+  const [volumes, setVolumes] = useState<Volume[]>([])
+  const [quickAccess, setQuickAccess] = useState<{ name: string; path: string }[]>([])
   const tagMap = useTagStore((s) => s.map)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ RecentFolders: true })
   const hasRecents = useRecentsStore((s) => s.recents.length > 0)
@@ -95,46 +99,71 @@ export function Sidebar() {
     }
   }, [paths])
 
+  // Explorer's Quick access (Windows; empty on a Mac). It changes as folders
+  // are used and pinned, without telling anyone, so coming back to the
+  // window reads it again, at most once a minute.
+  useEffect(() => {
+    if (IS_MAC) return
+    let readAt = 0
+    const refresh = () => {
+      if (Date.now() - readAt < 60_000) return
+      readAt = Date.now()
+      window.fs.quickAccess().then(setQuickAccess).catch((e) => console.warn('Quick access failed', e))
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [])
+
   // Blank while the paths load (a few milliseconds), no "Loading…".
   if (!paths) return null
 
-  const homeName = paths.home.split('/').pop() || 'Home'
+  const homeName = basename(paths.home) || 'Home'
 
   const favorites: Item[] = [
     { label: 'Desktop',      path: paths.desktop,      icon: 'desktop',   id: 'desktop' },
     { label: 'Documents',    path: paths.documents,    icon: 'documents', id: 'documents' },
     { label: 'Downloads',    path: paths.downloads,    icon: 'downloads', id: 'downloads' },
-    { label: 'Movies',       path: paths.movies,       icon: 'movies',    id: 'movies' },
+    { label: IS_MAC ? 'Movies' : 'Videos',     path: paths.movies,       icon: 'movies',    id: 'movies' },
     { label: 'Music',        path: paths.music,        icon: 'music',     id: 'music' },
     { label: 'Pictures',     path: paths.pictures,     icon: 'pictures',  id: 'pictures' },
     { label: homeName,       path: paths.home,         icon: 'home',      id: 'home' },
   ]
 
+  // Favorites already lists the usual ones; the rest is what Explorer adds.
+  const favoritePaths = new Set(favorites.map((f) => f.path.toLowerCase()))
+  const quickFolders = showItem('quickAccess') ? quickAccess.filter((q) => !favoritePaths.has(q.path.toLowerCase())) : []
+
   type Location = { label: string; path: string; icon: IconName; ejectable?: boolean; emptiable?: boolean }
   const locations: Location[] = [
-    ...(showItem('harddisks') ? [{ label: 'Macintosh HD', path: paths.root, icon: 'drive' as IconName }] : []),
-    ...(showItem('externalDisks') ? volumes.map((v) => ({ label: v.split('/').pop() || v, path: v, icon: 'drive' as IconName, ejectable: true })) : []),
-    ...(showItem('icloud') ? [{ label: 'iCloud Drive', path: paths.icloud, icon: 'icloud' as IconName }] : []),
-    ...(showItem('trash') && trashPath ? [{ label: 'Trash', path: trashPath, icon: 'trash' as IconName, emptiable: true }] : []),
+    ...(!IS_MAC && showItem('thisPc') ? [{ label: 'This PC', path: THIS_PC, icon: 'desktop' as IconName }] : []),
+    ...(IS_MAC && showItem('harddisks') ? [{ label: 'Macintosh HD', path: paths.root, icon: 'drive' as IconName }] : []),
+    ...volumes
+      .filter((v) => showItem(v.external ? 'externalDisks' : 'harddisks'))
+      .map((v) => ({ label: v.name, path: v.path, icon: 'drive' as IconName, ejectable: v.ejectable })),
+    ...(showItem('icloud') ? paths.cloud.map((c) => ({ ...c, icon: 'icloud' as IconName })) : []),
+    ...(showItem('trash') && trashPath ? [{ label: TRASH_NAME, path: trashPath, icon: 'trash' as IconName, emptiable: true }] : []),
   ]
 
   // Empty Trash lives on the Trash row, not the top bar (Jasper, 2026-12-03).
   // The open Trash listing refreshes through its folder watch.
   async function emptyTrash() {
     setConfirmEmpty(false)
-    try { await window.fs.emptyTrash(); setTrashFull(false) } catch (e) { toastError("Couldn't empty Trash", e) }
+    try { await window.fs.emptyTrash(); setTrashFull(false) } catch (e) { toastError(`Couldn't empty ${TRASH_NAME}`, e) }
   }
 
   async function handleEject(volumePath: string) {
+    const viewing = isInside(currentPath, volumePath)
     try {
+      // Watching a folder keeps its drive in use on Windows, which would
+      // refuse the eject, so leave first there.
+      if (viewing && !IS_MAC) navigate(paths!.home)
       await window.fs.eject(volumePath)
       // If the active pane is on this volume, retreat to home.
-      if (currentPath === volumePath || currentPath.startsWith(volumePath + '/')) {
-        navigate(paths!.home)
-      }
-      setVolumes((vs) => vs.filter((v) => v !== volumePath))
+      if (viewing && IS_MAC) navigate(paths!.home)
+      setVolumes((vs) => vs.filter((v) => v.path !== volumePath))
     } catch (err) {
-      toastError(`Couldn't eject ${volumePath.split('/').pop() || volumePath}`, err)
+      toastError(`Couldn't eject ${basename(volumePath)}`, err)
     }
   }
 
@@ -151,15 +180,15 @@ export function Sidebar() {
   }
 
   // ⌘-click opens the place in a new tab, like Finder (Jasper, 2026-12-03).
-  const navigate = (p: string, e?: { metaKey: boolean }) => {
-    if (e?.metaKey) { usePaneStore.getState().newTab(activePaneId, p); return }
+  const navigate = (p: string, e?: { metaKey: boolean; ctrlKey: boolean }) => {
+    if (e && modKey(e)) { usePaneStore.getState().newTab(activePaneId, p); return }
     setTagFilter(activePaneId, null)
     navigateTo(activePaneId, p)
   }
-  const navigateLocation = async (item: { path: string; icon: IconName }, e?: { metaKey: boolean }) => {
+  const navigateLocation = async (item: { path: string; icon: IconName }, e?: { metaKey: boolean; ctrlKey: boolean }) => {
     // iCloud Drive may not exist if the user hasn't enabled it. Match Finder
     // and surface the sign-in prompt rather than letting readdir ENOENT through.
-    if (item.icon === 'icloud') {
+    if (IS_MAC && item.icon === 'icloud') {
       const exists = await window.fs.exists(item.path).catch(() => false)
       if (!exists) { setShowICloudOff(true); return }
     }
@@ -180,6 +209,14 @@ export function Sidebar() {
             <NavRow key={item.path} path={item.path} icon={item.icon} label={item.label} active={activeNav === item.path} onClick={(e) => navigate(item.path, e)} />
           ))}
         </Group>
+
+        {quickFolders.length > 0 && (
+          <Group title="Quick access" collapsed={!!collapsed.QuickAccess} onToggle={() => toggle('QuickAccess')}>
+            {quickFolders.map((item) => (
+              <NavRow key={item.path} path={item.path} icon="folder" label={item.name} active={activeNav === item.path} onClick={(e) => navigate(item.path, e)} />
+            ))}
+          </Group>
+        )}
 
         {pinned.length > 0 && (
           <Group title="Pinned" collapsed={!!collapsed.Pinned} onToggle={() => toggle('Pinned')}>
@@ -257,8 +294,8 @@ export function Sidebar() {
                       onClick={(e) => { e.stopPropagation(); setConfirmEmpty(true) }}
                       disabled={!trashFull}
                       className={`${ROW_ACTION_SHOWN} ${active ? 'text-on-accent/70 enabled:hover:text-on-accent disabled:text-on-accent/40' : 'text-fg-secondary enabled:hover:text-fg disabled:text-fg-disabled'}`}
-                      data-tip={trashFull ? 'Empty Trash' : 'Trash is empty'}
-                      aria-label="Empty Trash"
+                      data-tip={trashFull ? `Empty ${TRASH_NAME}` : `${TRASH_NAME} is empty`}
+                      aria-label={`Empty ${TRASH_NAME}`}
                     >
                       <Icon name="empty_trash" className="text-[14px]" />
                     </button>
@@ -295,17 +332,17 @@ export function Sidebar() {
       </div>
 
       <div className="flex-shrink-0 px-2.5 pb-2.5">
-        <DiskUsage label="Macintosh HD" path={paths.root} />
+        <DiskUsage label={IS_MAC ? 'Macintosh HD' : volumes.find((v) => v.path === paths.root)?.name ?? basename(paths.root)} path={paths.root} />
       </div>
       {showICloudOff && <ICloudOffModal onClose={() => setShowICloudOff(false)} />}
       {confirmEmpty && (
         <Dialog
-          title="Empty the Trash?"
-          body="This deletes everything in the Trash for good. You can't undo it."
+          title={`Empty the ${TRASH_NAME}?`}
+          body={`This deletes everything in the ${TRASH_NAME} for good. You can't undo it.`}
           onCancel={() => setConfirmEmpty(false)}
           buttons={<>
             <button onClick={() => setConfirmEmpty(false)} className={BUTTON}>Cancel</button>
-            <button onClick={emptyTrash} className={DANGER_FILL_BUTTON}>Empty Trash</button>
+            <button onClick={emptyTrash} className={DANGER_FILL_BUTTON}>Empty {TRASH_NAME}</button>
           </>}
         />
       )}

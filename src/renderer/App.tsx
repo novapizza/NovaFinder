@@ -23,6 +23,7 @@ import { UpdateNotification } from './components/UpdateNotification'
 import { SettingsPage } from './components/SettingsPage'
 import { BottomBar } from './components/BottomBar'
 import { ToastHost } from './components/Toast'
+import { toastError } from './lib/toast'
 import { useSearchStore } from './store/searchStore'
 import { useSettingsStore } from './store/settingsStore'
 import type { CommandId } from '../shared/commands'
@@ -105,7 +106,7 @@ export default function App() {
       case 'moveToTrash': if (sel.length) deleteFiles(sel); break
       case 'deletePermanent': if (sel.length) deletePermanent(sel); break
       case 'copyPath': if (sel.length) copyPath(sel); break
-      case 'openInTerminal': window.fs.openInTerminal(pane.path, useSettingsStore.getState().terminalApp); break
+      case 'openInTerminal': window.fs.openInTerminal(pane.path, useSettingsStore.getState().terminalApp).catch((e) => toastError("Couldn't open the terminal", e)); break
       case 'quickLook': if (sel.length === 1) toggleQuickLook(sel[0]); break
       case 'refresh': handleRefresh(); break
     }

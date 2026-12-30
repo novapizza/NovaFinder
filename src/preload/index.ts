@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { FileEntry } from '../main/ipc/fs'
+import type { FileEntry, Volume } from '../main/ipc/fs'
 import type { TagColor } from '../main/ipc/tags'
 
 export type SpecialPaths = {
@@ -13,7 +13,8 @@ export type SpecialPaths = {
   applications: string
   volumes: string
   root: string
-  icloud: string
+  /** iCloud Drive on a Mac; the OneDrive folders on Windows. */
+  cloud: { label: string; path: string }[]
 }
 
 // Streaming readdir: caller registers callbacks for the stat batches /
@@ -69,6 +70,8 @@ contextBridge.exposeInMainWorld('fs', {
   trashHasItems: () => ipcRenderer.invoke('fs:trashHasItems'),
   eject: (volumePath: string) => ipcRenderer.invoke('fs:eject', volumePath),
   listVolumes: () => ipcRenderer.invoke('fs:listVolumes'),
+  quickAccess: () => ipcRenderer.invoke('fs:quickAccess'),
+  restore: (paths: string[]) => ipcRenderer.invoke('fs:restore', paths),
   emptyTrash: () => ipcRenderer.invoke('fs:emptyTrash'),
   mkdir: (p: string) => ipcRenderer.invoke('fs:mkdir', p),
   open: (p: string) => ipcRenderer.invoke('fs:open', p),
@@ -133,6 +136,8 @@ contextBridge.exposeInMainWorld('fs', {
   // open); the main process follows the cursor until drag-end.
   windowDragStart: () => ipcRenderer.send('window:drag-start'),
   windowDragEnd: () => ipcRenderer.send('window:drag-end'),
+  // Open the application menu at a point of the page (Windows).
+  popupMenu: (x: number, y: number) => ipcRenderer.send('menu:popup', x, y),
   // The View menu's checkmarks follow the front window's toggles.
   setViewState: (state: { showHidden: boolean; showPreview: boolean }) => ipcRenderer.send('menu:viewState', state),
   // Native menu item clicks dispatch a command id back to the renderer.
@@ -180,13 +185,15 @@ declare global {
       delete(p: string): Promise<void>
       deletePermanent(paths: string[]): Promise<string[]>
       confirmDelete(count: number): Promise<boolean>
-      permissions(p: string): Promise<{ octal: string; symbolic: string; owner: string; group: string }>
+      permissions(p: string): Promise<{ octal: string; symbolic: string; owner: string; group: string } | null>
       trashWithUndo(paths: string[]): Promise<{ src: string; dst: string }[]>
       move(src: string, dest: string): Promise<void>
       trashPath(): Promise<string>
       trashHasItems(): Promise<boolean | null>
       eject(volumePath: string): Promise<void>
-      listVolumes(): Promise<string[]>
+      listVolumes(): Promise<Volume[]>
+      quickAccess(): Promise<{ name: string; path: string }[]>
+      restore(paths: string[]): Promise<string[]>
       emptyTrash(): Promise<void>
       mkdir(p: string): Promise<void>
       open(p: string): Promise<void>
@@ -223,6 +230,7 @@ declare global {
       setInterfaceSize(factor: number): void
       onInterfaceSize(cb: (factor: number) => void): () => void
       setViewState(state: { showHidden: boolean; showPreview: boolean }): void
+      popupMenu(x: number, y: number): void
       windowDragStart(): void
       windowDragEnd(): void
       onCommand(cb: (id: string) => void): () => void

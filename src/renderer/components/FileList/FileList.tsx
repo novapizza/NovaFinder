@@ -22,6 +22,8 @@ import { FileIcon } from '../FileIcon'
 import { Icon, type IconName } from '../Icon'
 import { ACCENT_BUTTON, BUTTON } from '../button-classes'
 import { toastError } from '../../lib/toast'
+import { basename, join } from '../../../shared/paths'
+import { IS_MAC } from '../../../shared/platform'
 
 type Props = {
   paneId: 'left' | 'right'
@@ -408,8 +410,8 @@ export function FileList({ paneId, onPreview, onClearPreview, registerReload, re
     const pairs: { src: string; dst: string }[] = []
     for (const src of sources) {
       if (src === folderPath) continue
-      const name = src.split('/').pop() ?? ''
-      const dst = `${folderPath}/${name}`
+      const name = basename(src)
+      const dst = join(folderPath, name)
       if (src === dst) continue
       try {
         await window.fs.move(src, dst)
@@ -900,11 +902,13 @@ function PermissionError({ error, onRetry }: { error: string; onRetry: () => voi
       <Icon name="lock" className="text-[24px] text-fg-tertiary" />
       <div className="text-xs font-medium text-fg-secondary">NovaFinder can't open this folder</div>
       <div className="text-xs text-fg-secondary max-w-sm">
-        Give NovaFinder Full Disk Access in System Settings › Privacy & Security, then restart it.
+        {IS_MAC
+          ? 'Give NovaFinder Full Disk Access in System Settings › Privacy & Security, then restart it.'
+          : "Your Windows account doesn't have permission to see what's in it."}
       </div>
       <div className="flex gap-3 mt-1">
         <button onClick={onRetry} className={BUTTON}>Try again</button>
-        <button onClick={() => window.fs.openPrivacySettings()} className={ACCENT_BUTTON}>Open Privacy & Security</button>
+        {IS_MAC && <button onClick={() => window.fs.openPrivacySettings()} className={ACCENT_BUTTON}>Open Privacy & Security</button>}
       </div>
     </div>
   )

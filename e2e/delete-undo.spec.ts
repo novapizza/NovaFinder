@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures'
+import { test, expect, row } from './fixtures'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -13,7 +13,7 @@ test('⌘⌫ removes the file from disk, the list, and records a trash op', asyn
       .__novaTest.navigateTo('left', p)
   }, workspace)
 
-  const target = firstWindow.locator('[data-path$="/alpha.txt"]')
+  const target = firstWindow.locator(row('alpha.txt'))
   await expect(target).toBeVisible({ timeout: 5000 })
   await target.click()
 
@@ -24,7 +24,7 @@ test('⌘⌫ removes the file from disk, the list, and records a trash op', asyn
   expect(selected).toHaveLength(1)
   expect(selected[0]).toMatch(/alpha\.txt$/)
 
-  await firstWindow.keyboard.press('Meta+Backspace')
+  await firstWindow.keyboard.press(process.platform === 'darwin' ? 'Meta+Backspace' : 'Delete')
 
   // Row vanishes from the UI
   await expect(target).toHaveCount(0, { timeout: 5000 })

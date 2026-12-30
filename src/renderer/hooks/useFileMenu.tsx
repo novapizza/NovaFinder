@@ -12,6 +12,8 @@ import { useSettingsStore } from '../store/settingsStore'
 import { resolveAccel, formatAccel, type CommandId } from '../../shared/commands'
 import { prompt } from '../store/promptStore'
 import { toast, toastError } from '../lib/toast'
+import { THIS_PC, basename, isInRecycleBin, isRecycleBin, isRoot, parentOf } from '../../shared/paths'
+import { TRASH_NAME } from '../../shared/platform'
 
 type Entry = { path: string; name: string; isDirectory: boolean; ext: string }
 
@@ -30,7 +32,7 @@ type MenuState =
 export function useFileMenu({ paneId, paneRef, reload, onRequestRename, onRequestNew }: Options) {
   const { panes, navigateTo, setSelection, newTab } = usePaneStore()
   const pane = panes[paneId]
-  const { rename, deleteFiles, deletePermanent, paste, cut, copy, duplicate, copyPath } = useFileOps(reload)
+  const { rename, deleteFiles, deletePermanent, paste, cut, copy, duplicate, copyPath, restore } = useFileOps(reload)
   const clipboard = useClipboardStore()
   const toggleTag = useTagStore((s) => s.toggle)
   const getTags = useTagStore((s) => s.get)
@@ -77,6 +79,10 @@ export function useFileMenu({ paneId, paneRef, reload, onRequestRename, onReques
       const dir = menu.dirPath
       const hasClipboard = clipboard.files.length > 0 && clipboard.operation !== null
       const out: MenuItem[] = []
+      // Nothing can be made or pasted among the drives or in the bin.
+      if (dir === THIS_PC || isRecycleBin(dir)) {
+        return [{ label: 'Refresh', icon: 'refresh', shortcut: sc('refresh'), action: () => reload() }]
+      }
       if (onRequestNew) {
         out.push(
           { label: 'New folder', icon: 'new-folder', shortcut: sc('newFolder'), action: () => { close(); onRequestNew('folder') } },
@@ -85,9 +91,9 @@ export function useFileMenu({ paneId, paneRef, reload, onRequestRename, onReques
         )
       }
       out.push(
-        { label: 'Paste', icon: 'paste', shortcut: '⌘V', action: () => paste(dir), disabled: !hasClipboard },
+        { label: 'Paste', icon: 'paste', shortcut: formatAccel('Cmd+V'), action: () => paste(dir), disabled: !hasClipboard },
         { separator: true },
-        { label: 'Open in Terminal', icon: 'open', shortcut: sc('openInTerminal'), action: () => window.fs.openInTerminal(dir, useSettingsStore.getState().terminalApp) },
+        { label: 'Open in Terminal', icon: 'open', shortcut: sc('openInTerminal'), action: () => window.fs.openInTerminal(dir, useSettingsStore.getState().terminalApp).catch((e) => toastError("Couldn't open the terminal", e)) },
         { separator: true },
         { label: 'Get info', icon: 'info', shortcut: sc('getInfo'), action: () => setInfoPath(dir) },
         { label: 'Refresh',  icon: 'refresh', shortcut: sc('refresh'), action: () => reload() },
@@ -98,13 +104,33 @@ export function useFileMenu({ paneId, paneRef, reload, onRequestRename, onReques
     const targetEntry = menu.entry
     const targets = pane.selection.length > 0 ? pane.selection : [targetEntry.path]
     const hasClipboard = clipboard.files.length > 0 && clipboard.operation !== null
-    const firstName = targets[0].split('/').pop() ?? ''
+    const firstName = basename(targets[0])
     const countLabel = targets.length > 1 ? `${targets.length} items` : `"${firstName}"`
     const targetIsDir = targetEntry.isDirectory
     const targetIsZip = targetEntry.ext === 'zip'
 
+    if (targets.every(isInRecycleBin)) {
+      return [
+        { label: 'Restore', icon: 'reveal', action: () => restore(targets) },
+        { separator: true },
+        { label: 'Delete immediately…', icon: 'trash', shortcut: sc('deletePermanent'), action: () => deletePermanent(targets), danger: true },
+      ]
+    }
+    // A drive: the actions for a file or folder don't fit it.
+    if (targets.some(isRoot)) {
+      return [
+        { label: 'Open', icon: 'open', shortcut: formatAccel('Enter'), action: () => navigateTo(paneId, targetEntry.path) },
+        { label: 'Open in new tab', icon: 'open', action: () => newTab(paneId, targetEntry.path) },
+        { label: 'Open in Terminal', icon: 'open', action: () => window.fs.openInTerminal(targetEntry.path, useSettingsStore.getState().terminalApp).catch((e) => toastError("Couldn't open the terminal", e)) },
+        { separator: true },
+        { label: 'Pin to sidebar', icon: 'copy-path', action: () => pinFolder(targetEntry.path, targetEntry.name) },
+        { label: 'Copy path', icon: 'copy-path', shortcut: sc('copyPath'), action: () => copyPath(targets) },
+        { label: 'Get info', icon: 'info', shortcut: sc('getInfo'), action: () => setInfoPath(targetEntry.path) },
+      ]
+    }
+
     return [
-      { label: 'Open', icon: 'open', shortcut: '↵', action: () => {
+      { label: 'Open', icon: 'open', shortcut: formatAccel('Enter'), action: () => {
         if (targetIsDir) navigateTo(paneId, targetEntry.path)
         else window.fs.open(targetEntry.path)
       } },
@@ -113,26 +139,26 @@ export function useFileMenu({ paneId, paneRef, reload, onRequestRename, onReques
       { label: 'Open with…', icon: 'open-default', action: () => setOpenWithPaths(targets) },
       { label: 'Reveal in NovaFinder', icon: 'reveal', action: () => {
         const t = targets[0]
-        const parent = t.replace(/\/[^/]+\/?$/, '') || '/'
+        const parent = parentOf(t)
         if (parent !== pane.path) navigateTo(paneId, parent)
         setSelection(paneId, [t], t)
       } },
-      ...(targetIsDir ? [{ label: 'Open in Terminal' as const, icon: 'open' as const, action: () => window.fs.openInTerminal(targets[0], useSettingsStore.getState().terminalApp) }] : []),
-      { label: 'Move to Trash', icon: 'trash', shortcut: sc('moveToTrash'), action: () => deleteFiles(targets), danger: true },
+      ...(targetIsDir ? [{ label: 'Open in Terminal' as const, icon: 'open' as const, action: () => window.fs.openInTerminal(targets[0], useSettingsStore.getState().terminalApp).catch((e) => toastError("Couldn't open the terminal", e)) }] : []),
+      { label: `Move to ${TRASH_NAME}`, icon: 'trash', shortcut: sc('moveToTrash'), action: () => deleteFiles(targets), danger: true },
       { label: 'Delete immediately…', icon: 'trash', shortcut: sc('deletePermanent'), action: () => deletePermanent(targets), danger: true },
       { separator: true },
       { label: `Compress ${countLabel}`, icon: 'duplicate', action: () => window.fs.zip(targets).then(reload).catch((e) => toastError("Couldn't compress", e)) },
       ...(targetIsZip && targets.length === 1 ? [{ label: 'Extract here' as const, icon: 'open' as const, action: () => window.fs.unzip(targets[0]).then(reload).catch((e) => toastError("Couldn't extract", e)) }] : []),
       { separator: true },
-      ...(targetIsDir && targets.length === 1 ? [{ label: 'Pin to sidebar' as const, icon: 'copy-path' as const, action: () => pinFolder(targets[0], targets[0].split('/').pop() ?? targets[0]) }] : []),
+      ...(targetIsDir && targets.length === 1 ? [{ label: 'Pin to sidebar' as const, icon: 'copy-path' as const, action: () => pinFolder(targets[0], basename(targets[0])) }] : []),
       { label: 'Get info', icon: 'info', shortcut: sc('getInfo'), action: () => setInfoPath(targets[0]) },
       { separator: true },
-      { label: `Cut ${countLabel}`,  icon: 'cut',  shortcut: '⌘X', action: () => cut(targets) },
-      { label: `Copy ${countLabel}`, icon: 'copy', shortcut: '⌘C', action: () => copy(targets) },
-      { label: 'Paste', icon: 'paste', shortcut: '⌘V', action: () => paste(pane.path), disabled: !hasClipboard },
+      { label: `Cut ${countLabel}`,  icon: 'cut',  shortcut: formatAccel('Cmd+X'), action: () => cut(targets) },
+      { label: `Copy ${countLabel}`, icon: 'copy', shortcut: formatAccel('Cmd+C'), action: () => copy(targets) },
+      { label: 'Paste', icon: 'paste', shortcut: formatAccel('Cmd+V'), action: () => paste(pane.path), disabled: !hasClipboard },
       { separator: true },
       { label: 'Duplicate', icon: 'duplicate', shortcut: sc('duplicate'), action: () => duplicate(targets) },
-      { label: 'Copy name', icon: 'copy-path', action: () => window.fs.writeClipboardText(targets.map((p) => p.split('/').pop() ?? p).join('\n')).then(() => toast(targets.length === 1 ? 'Name copied' : 'Names copied', { kind: 'success' })) },
+      { label: 'Copy name', icon: 'copy-path', action: () => window.fs.writeClipboardText(targets.map((p) => basename(p)).join('\n')).then(() => toast(targets.length === 1 ? 'Name copied' : 'Names copied', { kind: 'success' })) },
       { label: 'Copy path', icon: 'copy-path', shortcut: sc('copyPath'), action: () => copyPath(targets) },
       { separator: true },
       { label: targets.length > 1 ? `Rename ${targets.length} items…` : 'Rename', icon: 'rename', action: () => {
@@ -141,7 +167,7 @@ export function useFileMenu({ paneId, paneRef, reload, onRequestRename, onReques
         } else if (onRequestRename) {
           onRequestRename(targets[0])
         } else {
-          const cur = targets[0].split('/').pop() ?? ''
+          const cur = basename(targets[0])
           prompt({ title: 'Rename', defaultValue: cur, confirmLabel: 'Rename' }).then((next) => {
             if (next && next !== cur) rename(targets[0], next).catch((e) => toastError("Couldn't rename", e))
           })

@@ -1,11 +1,12 @@
 import { app, BrowserWindow, Menu, ipcMain, nativeTheme, screen } from 'electron'
 import path from 'path'
 import { registerFsHandlers } from './ipc/fs'
+import { listDrives, watchDrives } from './ipc/windows'
 import { registerWatcherHandlers, stopAllWatchers } from './ipc/watcher'
 import { registerTagsHandlers } from './ipc/tags'
 import { setupUpdater } from './update'
 import {
-  attachInterfaceSize, getInterfaceSize, interfaceSizeWindowOptions, registerInterfaceSize, setInterfaceSize, stepInterface,
+  attachInterfaceSize, titleBarOverlay, getInterfaceSize, interfaceSizeWindowOptions, registerInterfaceSize, setInterfaceSize, stepInterface,
 } from './interface-size'
 import { DEFAULT_INTERFACE_SIZE, INTERFACE_SIZES } from '../shared/interface-size'
 import { COMMANDS, resolveAccel, type CommandId, type ShortcutOverrides } from '../shared/commands'
@@ -66,7 +67,10 @@ ipcMain.on('theme:set', (_e, theme: Theme, background: unknown) => {
   currentTheme = theme
   currentBackground = validPick(background) ?? WINDOW_BACKGROUND[theme]
   nativeTheme.themeSource = theme
-  for (const w of BrowserWindow.getAllWindows()) w.setBackgroundColor(currentBackground)
+  for (const w of BrowserWindow.getAllWindows()) {
+    w.setBackgroundColor(currentBackground)
+    if (process.platform === 'win32') w.setTitleBarOverlay(titleBarOverlay(theme))
+  }
 })
 
 // Route a command/message to whichever window is focused. The application
@@ -76,6 +80,15 @@ function sendToFocused(channel: string, ...args: unknown[]) {
   const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
   win?.webContents.send(channel, ...args)
 }
+
+// Windows has no menu bar over a custom top bar, so the bar's Menu button
+// opens the same menu. x and y are page px; the window's are unzoomed.
+ipcMain.on('menu:popup', (e, x: number, y: number) => {
+  const window = BrowserWindow.fromWebContents(e.sender)
+  if (!window) return
+  const zoom = getInterfaceSize()
+  Menu.getApplicationMenu()?.popup({ window, x: Math.round(x * zoom), y: Math.round(y * zoom) })
+})
 
 function buildMenu() {
   const isMac = process.platform === 'darwin'
@@ -125,7 +138,7 @@ function buildMenu() {
     {
       label: 'File',
       submenu: [
-        { label: 'New Window', accelerator: 'Cmd+N', click: () => createWindow() },
+        { label: 'New Window', accelerator: 'CommandOrControl+N', click: () => createWindow() },
         { type: 'separator' },
         cmd('newFolder'), cmd('newFile'),
         { type: 'separator' },
@@ -135,6 +148,11 @@ function buildMenu() {
         { type: 'separator' },
         cmd('openInTerminal'), cmd('quickLook'), cmd('copyPath'), cmd('refresh'),
         { type: 'separator' },
+        // On a Mac, Settings sits in the app's own menu.
+        ...(isMac ? [] : [
+          { label: 'Settings', accelerator: 'Ctrl+,', click: () => { sendToFocused('app:open-settings') } },
+          { type: 'separator' as const },
+        ]),
         { role: isMac ? 'close' : 'quit' },
       ],
     },
@@ -155,7 +173,7 @@ function buildMenu() {
           label: 'Show Hidden Files',
           type: 'checkbox',
           checked: viewState.showHidden,
-          accelerator: 'Shift+Cmd+.',
+          accelerator: 'Shift+CommandOrControl+.',
           registerAccelerator: false,
           click: () => { sendToFocused('app:command', 'toggleHidden') },
         },
@@ -163,7 +181,7 @@ function buildMenu() {
           label: 'Show Preview',
           type: 'checkbox',
           checked: viewState.showPreview,
-          accelerator: 'Shift+Cmd+P',
+          accelerator: 'Shift+CommandOrControl+P',
           click: () => { sendToFocused('app:command', 'togglePreview') },
         },
         { type: 'separator' },
@@ -225,14 +243,19 @@ function createWindow() {
     }
   }
 
+  const theme = currentTheme ?? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
     // Minimum size (800 x 500 at 100%) and the traffic lights, centred on
     // the 53px top bar (Nova › Window chrome), both follow the interface size.
     ...interfaceSizeWindowOptions(),
-    titleBarStyle: 'hiddenInset',
-    backgroundColor: currentBackground ?? WINDOW_BACKGROUND[currentTheme ?? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light')],
+    // The page draws the top bar; the system's window buttons sit on it, left
+    // on a Mac, right on Windows.
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    ...(process.platform === 'darwin' ? {} : { titleBarOverlay: titleBarOverlay(theme) }),
+    ...(process.platform === 'win32' && !app.isPackaged ? { icon: path.join(app.getAppPath(), 'assets', 'icon.png') } : {}),
+    backgroundColor: currentBackground ?? WINDOW_BACKGROUND[theme],
     show: false,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -246,6 +269,7 @@ function createWindow() {
   })
 
   attachInterfaceSize(win)
+  if (process.platform === 'win32') watchDrives(win)
 
   win.once('ready-to-show', () => win.show())
 
@@ -263,6 +287,8 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // Reading the drives takes about a second: start before the page asks.
+  if (process.platform === 'win32') void listDrives()
   registerFsHandlers()
   registerTagsHandlers()
   // Watcher IPC is registered once for the whole app (handlers are global);
@@ -271,7 +297,9 @@ app.whenReady().then(() => {
   registerInterfaceSize(buildMenu)
   buildMenu()
   createWindow()
-  setupUpdater()
+  // Only Mac releases are published (release.yml), so on Windows a check
+  // could only ever fail.
+  if (process.platform === 'darwin') setupUpdater()
 })
 
 app.on('window-all-closed', () => {

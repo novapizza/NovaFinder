@@ -1,3 +1,5 @@
+import { isWindowsPath } from '../../shared/paths'
+
 export function formatSize(bytes: number): string {
   if (bytes === 0) return 'Zero bytes'
   if (bytes === 1) return '1 byte'
@@ -25,6 +27,11 @@ export function formatBytesCoarse(bytes: number): string {
 }
 
 export function novaFileUrl(filePath: string): string {
+  if (isWindowsPath(filePath)) {
+    // "C:\a b" is file:///C:/a%20b, "\\server\share" is file://server/share.
+    const url = filePath.replace(/\\/g, '/').split('/').map(encodeURIComponent).join('/')
+    return url.startsWith('//') ? `file:${url}` : `file:///${url.replace('%3A', ':')}`
+  }
   // Use file:// directly; webSecurity: false in BrowserWindow allows this from localhost renderer
   return `file://${filePath}`
 }

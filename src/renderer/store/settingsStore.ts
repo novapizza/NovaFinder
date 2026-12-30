@@ -2,6 +2,8 @@ import { create } from 'zustand'
 import type { SortKey, SortDir } from './paneStore'
 import { TAG_COLORS } from './tagStore'
 import type { ShortcutOverrides } from '../../shared/commands'
+import { THIS_PC } from '../../shared/paths'
+import { IS_MAC, TRASH_NAME } from '../../shared/platform'
 
 const KEY = 'nova_settings'
 
@@ -11,21 +13,25 @@ const KEY = 'nova_settings'
 // "visible", so new items appear by default without a settings migration.
 export type SidebarItemId =
   | 'recents' | 'desktop' | 'documents' | 'downloads' | 'movies' | 'music' | 'pictures' | 'home'
-  | 'harddisks' | 'externalDisks' | 'icloud' | 'trash'
+  | 'quickAccess' | 'thisPc' | 'harddisks' | 'externalDisks' | 'icloud' | 'trash'
 
 export const SIDEBAR_ITEMS: { id: SidebarItemId; label: string; group: 'Favorites' | 'Locations' }[] = [
   { id: 'recents',       label: 'Recents',       group: 'Favorites' },
   { id: 'desktop',       label: 'Desktop',       group: 'Favorites' },
   { id: 'documents',     label: 'Documents',     group: 'Favorites' },
   { id: 'downloads',     label: 'Downloads',     group: 'Favorites' },
-  { id: 'movies',        label: 'Movies',        group: 'Favorites' },
+  { id: 'movies',        label: IS_MAC ? 'Movies' : 'Videos', group: 'Favorites' },
   { id: 'music',         label: 'Music',         group: 'Favorites' },
   { id: 'pictures',      label: 'Pictures',      group: 'Favorites' },
   { id: 'home',          label: 'Home',          group: 'Favorites' },
+  ...(IS_MAC ? [] : [
+    { id: 'quickAccess' as const, label: 'Quick access', group: 'Favorites' as const },
+    { id: 'thisPc' as const, label: 'This PC', group: 'Locations' as const },
+  ]),
   { id: 'harddisks',     label: 'Hard disks',    group: 'Locations' },
   { id: 'externalDisks', label: 'External disks', group: 'Locations' },
-  { id: 'icloud',        label: 'iCloud Drive',  group: 'Locations' },
-  { id: 'trash',         label: 'Trash',         group: 'Locations' },
+  { id: 'icloud',        label: IS_MAC ? 'iCloud Drive' : 'OneDrive', group: 'Locations' },
+  { id: 'trash',         label: TRASH_NAME,      group: 'Locations' },
 ]
 
 // A user-created tag definition (stored in settings, not the built-in palette).
@@ -164,6 +170,8 @@ export const useSettingsStore = create<State>((set) => ({
 /** The sort a folder opens with: its own, else the default. */
 export function sortForPath(path: string): FolderSort {
   const s = useSettingsStore.getState()
+  // Drives read as a list of names; dates say nothing about them.
+  if (path === THIS_PC && !s.folderSorts[path]) return { key: 'name', dir: 'asc' }
   return s.folderSorts[path] ?? { key: s.defaultSortKey, dir: s.defaultSortDir }
 }
 

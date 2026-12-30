@@ -7,6 +7,7 @@ import { useSettingsStore } from '../store/settingsStore'
 import { COMMANDS, resolveAccel, type CommandId } from '../../shared/commands'
 import { matchesAccel } from '../lib/accelerator'
 import { toastError } from '../lib/toast'
+import { IS_MAC, modKey } from '../../shared/platform'
 
 type Options = {
   onRefresh?: () => void
@@ -36,11 +37,11 @@ export function useKeyboard(options: Options = {}) {
       if (isInput(e.target)) return
       // No tabs open: only New tab works; there's no folder to act on.
       if (!tabs[activePaneId].length) {
-        if (e.metaKey && e.key === 't') { e.preventDefault(); newTab(activePaneId) }
+        if (modKey(e) && e.key === 't') { e.preventDefault(); newTab(activePaneId) }
         return
       }
 
-      const meta = e.metaKey
+      const meta = modKey(e)
       const shift = e.shiftKey
       const pane = panes[activePaneId]
       const sel = pane.selection
@@ -62,9 +63,14 @@ export function useKeyboard(options: Options = {}) {
         e.preventDefault(); options.runCommand?.('moveToTrash'); return
       }
 
-      if (meta && e.key === 'ArrowLeft') { e.preventDefault(); navigateBack(activePaneId); return }
-      if (meta && e.key === 'ArrowRight') { e.preventDefault(); navigateForward(activePaneId); return }
-      if (meta && e.key === 'ArrowUp') { e.preventDefault(); navigateUp(activePaneId); return }
+      // Ctrl+R refreshes too on Windows, like F5 (and like Explorer).
+      if (!IS_MAC && meta && !shift && !e.altKey && e.key === 'r') { e.preventDefault(); options.runCommand?.('refresh'); return }
+
+      // Back, Forward and Up: ⌘ with an arrow, Alt on Windows.
+      const nav = IS_MAC ? meta : e.altKey && !e.ctrlKey
+      if (nav && e.key === 'ArrowLeft') { e.preventDefault(); navigateBack(activePaneId); return }
+      if (nav && e.key === 'ArrowRight') { e.preventDefault(); navigateForward(activePaneId); return }
+      if (nav && e.key === 'ArrowUp') { e.preventDefault(); navigateUp(activePaneId); return }
       // Bare Backspace is NOT bound to navigate-up: IMEs (Vietnamese Telex, etc.)
       // emit synthetic Backspace events during composition, which would jump to
       // the parent folder. Finder uses Cmd+↑ for this anyway.
@@ -84,7 +90,7 @@ export function useKeyboard(options: Options = {}) {
         return
       }
       if (meta && e.key === 'a') { e.preventDefault(); options.onSelectAll?.(); return }
-      if (meta && shift && e.key === '.') { e.preventDefault(); toggleHidden(); return }
+      if (meta && shift && e.code === 'Period') { e.preventDefault(); toggleHidden(); return }
       if (meta && e.key === 'f') { e.preventDefault(); focusSearch(); return }
 
       if (meta && e.key === '1') { e.preventDefault(); setViewMode('icon'); return }

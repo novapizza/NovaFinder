@@ -77,13 +77,24 @@ export function registerWatcherHandlers() {
         // just the directory's direct children. On macOS this is backed by
         // FSEvents so it stays cheap even on large trees; the renderer
         // debounces reloads, so a burst of nested events collapses into one.
-        watcher = fsSync.watch(dirPath, { persistent: false, recursive: true }, (eventType, filename) => {
+        // Windows has no such feed, and a recursive watch on a drive would
+        // reload the list for every file any program writes, so there only
+        // the folder's own entries are watched.
+        const recursive = process.platform === 'darwin'
+        watcher = fsSync.watch(dirPath, { persistent: false, recursive }, (eventType, filename) => {
           broadcast(dirPath, eventType, typeof filename === 'string' ? filename : null)
         })
       } catch {
         // directory may not exist or be inaccessible
         return
       }
+      // The folder was deleted or its drive pulled out: Windows reports that
+      // as an error, which would end the app if nothing listened.
+      watcher.on('error', () => {
+        broadcast(dirPath, 'rename', null)
+        watcher.close()
+        entries.delete(dirPath)
+      })
       entry = { watcher, refs: new Map() }
       entries.set(dirPath, entry)
     }

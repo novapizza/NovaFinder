@@ -1,3 +1,4 @@
+import { modKey } from '../../../shared/platform'
 import { useEffect, useState } from 'react'
 import { FileEntry } from './useDirectory'
 import { formatSize, formatDate } from '../../lib/formatters'
@@ -103,7 +104,7 @@ export function FileRow({ entry, selected, onSelect, onOpen, onRename, onContext
       ].join(' ')}
       style={{ gridTemplateColumns: gridTemplate }}
       onClick={handleClick}
-      onDoubleClick={(e) => onOpen(entry, e.metaKey)}
+      onDoubleClick={(e) => onOpen(entry, modKey(e))}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(e, entry.path) }}
     >
       <span className="flex items-center justify-center">

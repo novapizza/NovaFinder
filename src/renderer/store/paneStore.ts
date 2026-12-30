@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { parentOf } from '../../shared/paths'
 import { useSettingsStore, sortForPath, rememberFolderSort } from './settingsStore'
 
 export type SortKey = 'name' | 'size' | 'modified' | 'created' | 'kind'
@@ -158,7 +159,7 @@ export const usePaneStore = create<PaneStore>((set) => {
 
     navigateUp: (id) =>
       set((s) => writeActive(s, id, (cur) => {
-        const parent = cur.path.split('/').slice(0, -1).join('/') || '/'
+        const parent = parentOf(cur.path)
         if (parent === cur.path) return cur
         const newHistory = [...cur.history.slice(0, cur.historyIndex + 1), parent]
         return { ...cur, ...at(cur, parent), selection: [], lastSelected: null, history: newHistory, historyIndex: newHistory.length - 1 }

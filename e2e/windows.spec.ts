@@ -1,0 +1,122 @@
+import { test, expect, row } from './fixtures'
+import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+import type { Page } from '@playwright/test'
+
+// What only exists on Windows: drives, This PC, hidden attributes, the
+// Recycle Bin. The bin is the developer's real one, so these tests only
+// touch the files they made and never empty it.
+test.skip(process.platform !== 'win32', 'Windows only')
+
+const go = (win: Page, p: string) => win.evaluate((to) => (window as any).__novaTest.navigateTo('left', to), p)
+const pathNow = (win: Page) => win.evaluate(() => (window as any).__novaTest.getPane('left').path as string)
+const systemDrive = `${process.env.SystemDrive}\\`
+
+test('sidebar lists the drives, and Up from a drive reaches This PC', async ({ firstWindow }) => {
+  await expect(firstWindow.getByRole('button', { name: `(${process.env.SystemDrive})` }).first()).toBeVisible({ timeout: 20_000 })
+  await go(firstWindow, systemDrive)
+  await firstWindow.keyboard.press('Alt+ArrowUp')
+  expect(await pathNow(firstWindow)).toBe('__nova:this-pc')
+  await expect(firstWindow.locator(`[data-path=${JSON.stringify(systemDrive)}]`)).toBeVisible()
+})
+
+test('hides what Explorer hides, and shows dot names', async ({ firstWindow, workspace }) => {
+  const odd = join(workspace, 'R&D 100% (ủa)')
+  mkdirSync(odd)
+  for (const n of ['.dot', 'hidden.txt', 'system.ini', 'seen.txt']) writeFileSync(join(odd, n), 'x')
+  execFileSync('attrib', ['+h', join(odd, 'hidden.txt')])
+  execFileSync('attrib', ['+h', '+s', join(odd, 'system.ini')])
+  const names = (all: boolean) => firstWindow.evaluate(async ([p, a]) =>
+    (await window.fs.readdir(p as string, a as boolean)).map((e) => e.name).sort(), [odd, all] as const)
+  expect(await names(false)).toEqual(['.dot', 'seen.txt'])
+  expect(await names(true)).toEqual(['.dot', 'hidden.txt', 'seen.txt'])
+})
+
+test('Delete goes to the Recycle Bin and Ctrl+Z brings it back', async ({ firstWindow, workspace }) => {
+  await go(firstWindow, workspace)
+  await firstWindow.locator(row('alpha.txt')).click()
+  await firstWindow.keyboard.press('Delete')
+  await expect(firstWindow.locator(row('alpha.txt'))).toHaveCount(0)
+  expect(existsSync(join(workspace, 'alpha.txt'))).toBe(false)
+
+  const listed = await firstWindow.evaluate(async () =>
+    (await window.fs.readdir(await window.fs.trashPath())).map((e) => e.name))
+  expect(listed).toContain('alpha.txt')
+
+  await firstWindow.keyboard.press('Control+z')
+  await expect(firstWindow.locator(row('alpha.txt'))).toBeVisible()
+  expect(readFileSync(join(workspace, 'alpha.txt'), 'utf8')).toBe('alpha contents')
+})
+
+test('Restore puts a deleted folder back', async ({ firstWindow, workspace }) => {
+  const dir = join(workspace, 'subdir')
+  const failed = await firstWindow.evaluate(async (p) => {
+    const [{ dst }] = await window.fs.trashWithUndo([p])
+    return window.fs.restore([dst])
+  }, dir)
+  expect(failed).toEqual([])
+  expect(readFileSync(join(dir, 'nested.txt'), 'utf8')).toBe('nested')
+})
+
+test('zips, lists and extracts names in any script', async ({ firstWindow, workspace }) => {
+  const dir = join(workspace, 'Thư mục')
+  mkdirSync(join(dir, 'trống'), { recursive: true })
+  writeFileSync(join(dir, 'Tệp số 1.txt'), 'xin chào')
+  writeFileSync(join(dir, '日本.txt'), 'x')
+  const out = join(workspace, 'out')
+  mkdirSync(out)
+  const listed = await firstWindow.evaluate(async ([src, to]) => {
+    const zip = await window.fs.zip([src])
+    const names = (await window.fs.listZip(zip)).map((e) => e.path).sort()
+    await window.fs.move(zip, to)
+    await window.fs.unzip(to)
+    return names
+  }, [dir, join(out, 'a.zip')])
+  expect(listed).toEqual(['Thư mục/', 'Thư mục/Tệp số 1.txt', 'Thư mục/trống/', 'Thư mục/日本.txt'].sort())
+  expect(readFileSync(join(out, 'Thư mục', 'Tệp số 1.txt'), 'utf8')).toBe('xin chào')
+  expect(existsSync(join(out, 'Thư mục', 'trống'))).toBe(true)
+})
+
+test('Open in Terminal never runs a program from the folder itself', async ({ firstWindow, workspace }) => {
+  const script = (name: string, mark: string) => {
+    const p = join(workspace, name)
+    writeFileSync(p, `@echo off\r\necho %CD%> "${join(workspace, mark)}"\r\nexit\r\n`)
+    return p
+  }
+  script('nova-planted.cmd', 'planted.txt')
+  const picked = script('picked tool.cmd', 'picked.txt')
+  const open = (app: string) => firstWindow.evaluate(([dir, a]) =>
+    window.fs.openInTerminal(dir, a).then(() => 'opened', (e) => String(e)), [workspace, app])
+
+  for (const name of ['nova-planted', 'nova-planted.cmd', '.\\nova-planted.cmd']) {
+    expect(await open(name)).toContain("can't find an app")
+  }
+  // A program picked by its full path still opens, in the right folder.
+  expect(await open(picked)).toBe('opened')
+  await expect.poll(() => existsSync(join(workspace, 'picked.txt'))).toBe(true)
+  expect(existsSync(join(workspace, 'planted.txt'))).toBe(false)
+})
+
+test('a pasted path with quotes in it runs nothing', async ({ firstWindow, workspace }) => {
+  const mark = join(workspace, 'injected.txt')
+  const errors = await firstWindow.evaluate(async ([dir, file]) => {
+    const err = (p: Promise<unknown>) => p.then(() => 'done', (e) => String(e))
+    const evil = `${dir}" & echo x> "${file}`
+    return [await err(window.fs.readdir(evil)), await err(window.fs.openInTerminal(dir, evil))]
+  }, [workspace, mark])
+  expect(errors[0]).toContain('ENOENT')
+  expect(errors[1]).toContain("isn't a valid app path")
+  expect(existsSync(mark)).toBe(false)
+})
+
+test('files from a downloaded zip keep the internet mark', async ({ firstWindow, workspace }) => {
+  const zip = await firstWindow.evaluate((p) => window.fs.zip([p]), join(workspace, 'beta.txt'))
+  const extract = () => firstWindow.evaluate((z) => window.fs.unzip(z), zip)
+  await extract()
+  expect(existsSync(join(workspace, 'beta.txt:Zone.Identifier'))).toBe(false)
+  writeFileSync(`${zip}:Zone.Identifier`, '[ZoneTransfer]\r\nZoneId=3\r\n')
+  await extract()
+  expect(readFileSync(join(workspace, 'beta.txt'), 'utf8')).toBe('beta contents')
+  expect(readFileSync(join(workspace, 'beta.txt:Zone.Identifier'), 'utf8')).toContain('ZoneId=3')
+})
