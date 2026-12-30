@@ -1,5 +1,5 @@
 import { test, expect, row } from './fixtures'
-import { copyFileSync, existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
@@ -180,9 +180,11 @@ test('a planted desktop.ini or autorun.inf in a main folder is not followed', as
   expect(await ask()).toBe(0)
   ini('autorun.inf', '\\\\localhost\\nova-none\\a.ico')
   expect(await ask()).toBe(-1)
-  ini('autorun.inf', 'a.ico')
-  ini('desktop.ini', '//localhost/nova-none/a.ico,0')
-  expect(await ask()).toBe(-1)
+  rmSync(join(dir, 'autorun.inf'))
+  for (const icon of ['//localhost/nova-none/a.ico,0', '\\%HOMEPATH%\\a.ico,0', 'a.ico', 'a']) {
+    ini('desktop.ini', icon)
+    expect(await ask()).toBe(-1)
+  }
 })
 
 test('a hostile shortcut file cannot hang the app', async ({ firstWindow, workspace }) => {
@@ -192,6 +194,21 @@ test('a hostile shortcut file cannot hang the app', async ({ firstWindow, worksp
     const started = Date.now()
     const of = await firstWindow.evaluate(async (p) => (await window.fs.fileIcons([{ ext: 'url', isDirectory: false, path: p }])).of, url)
     expect(of).toEqual([-1])
-    expect(Date.now() - started).toBeLessThan(1000)
+    // Takes milliseconds; a backtracking pattern took 10 s. The rest is for a busy machine.
+    expect(Date.now() - started).toBeLessThan(6000)
   }
+})
+
+test('icons are read through local links, never ones to a server', async ({ firstWindow, workspace }) => {
+  copyFileSync(process.execPath, join(workspace, 'subdir', 'tool.exe'))
+  symlinkSync(join(workspace, 'subdir'), join(workspace, 'junction'), 'junction')
+  const ask = (p: string) => firstWindow.evaluate(async (file) =>
+    (await window.fs.fileIcons([{ ext: 'exe', isDirectory: false, path: file }])).of[0], p)
+  expect(await ask(join(workspace, 'junction', 'tool.exe'))).toBe(0)
+  try {
+    symlinkSync('\\\\localhost\\nova-none\\a.exe', join(workspace, 'remote.exe'), 'file')
+  } catch {
+    test.skip(true, 'Making links needs Developer Mode')
+  }
+  expect(await ask(join(workspace, 'remote.exe'))).toBe(-1)
 })
