@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import path from 'path-browserify'
+import * as path from '../../shared/paths'
 import { formatSize, formatDate } from '../lib/formatters'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
@@ -24,6 +24,7 @@ export function GetInfoModal({ filePath, onClose }: Props) {
   // Folder size is computed only on demand because the walk can be slow
   // on big trees. null = idle, 'loading' = in progress, FolderSize = done.
   const [folderSize, setFolderSize] = useState<FolderSize | 'loading' | null>(null)
+  const [disk, setDisk] = useState<{ total: number; free: number; used: number } | null>(null)
   const [perms, setPerms] = useState<Permissions | null>(null)
 
   useEffect(() => {
@@ -42,6 +43,12 @@ export function GetInfoModal({ filePath, onClose }: Props) {
       window.fs.permissions(filePath)
         .then((p) => { if (!cancelled) setPerms(p) })
         .catch(() => {})
+      // A whole drive: Windows already knows how full it is.
+      if (path.isRoot(filePath)) {
+        const u = await window.fs.diskUsage(filePath).catch(() => null)
+        if (!cancelled) setDisk(u)
+        return
+      }
       // Auto-calculate folder size in the background. Walk runs in the
       // main process so the UI stays responsive; if it returns fast the
       // user never sees the "Calculating…" placeholder.
@@ -71,9 +78,11 @@ export function GetInfoModal({ filePath, onClose }: Props) {
     >
       {/* Key / value rows: the label at the Meta rank, the value at the List rank. */}
       <dl className="grid grid-cols-[80px_1fr] gap-x-3 gap-y-1.5 items-baseline">
-        <Row label="Kind" value={info?.isDirectory ? 'Folder' : (ext ? `${ext.toUpperCase()} document` : 'Document')} />
+        <Row label="Kind" value={path.isRoot(filePath) ? 'Drive' : info?.isDirectory ? 'Folder' : (ext ? `${ext.toUpperCase()} document` : 'Document')} />
         {info && !info.isDirectory && <Row label="Size" value={formatSize(info.size)} />}
-        {info?.isDirectory && (
+        {disk && <Row label="Size" value={formatSize(disk.total)} />}
+        {disk && <Row label="Free" value={formatSize(disk.free)} />}
+        {info?.isDirectory && !path.isRoot(filePath) && (
           <Row label="Size">
             {folderSize && folderSize !== 'loading' ? (
               formatSize(folderSize.size)

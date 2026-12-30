@@ -12,6 +12,9 @@ import { Icon, type IconName } from './Icon'
 import { OnStrip } from './OnStrip'
 import { Callout } from './Callout'
 import { ICON_BUTTON } from './button-classes'
+import { THIS_PC, cleanTypedPath, crumbs, isRecycleBin, parentOf } from '../../shared/paths'
+import { IS_MAC, TRASH_NAME, modKey } from '../../shared/platform'
+import { formatAccel, resolveAccel } from '../../shared/commands'
 import { MENU_CAPTION, MENU_DIVIDER, MENU_ROW } from './menu-classes'
 
 type Props = {
@@ -32,10 +35,12 @@ const GAP = 12
 const GROUP_GAP = 40
 // pl-30: the green light ends at x 80 (Nova › Window chrome), then the
 // gap between unrelated groups (gap-10, 40px) before Back (Jasper,
-// 2026-12-02); + pr-5.
-const PAD = 120 + 20
+// 2026-12-02); + pr-5. Windows has its window buttons on the right: there
+// the bar starts at pl-5 and keeps clear of them, however wide they are.
+const BAR_PAD = IS_MAC ? 'pl-30 pr-5' : 'pl-5 pr-[calc(100vw-env(titlebar-area-width,100vw)+20px)]'
 const group = (n: number) => n * BTN + (n - 1) * GAP
-const NAV_W = group(3)
+// Back, Forward, Up; on Windows the Menu button too.
+const NAV_W = group(IS_MAC ? 3 : 4)
 const CREATE_W = group(3)
 const SEGMENTED_W = 118 // 4 × 28 + 4 + 2
 /** The app's own buttons: theme (unless Settings › Appearance hides it) and Settings. */
@@ -62,8 +67,8 @@ export function Toolbar({ onRefresh, onNewFolder, onNewFile, theme, onToggleThem
   const allTagDefs = useAllTagDefs()
   const tagMeta = tagColor ? allTagDefs.find((t) => t.name === tagColor) : null
   const isVirtualMode = isRecentsMode || !!smartFolder || !!tagColor
-  const canUp = pane.path !== '/' && !isVirtualMode
-  const segments = pane.path === '/' ? [''] : pane.path.split('/').filter(Boolean)
+  const isBin = isRecycleBin(pane.path)
+  const canUp = pane.path !== '/' && !isVirtualMode && parentOf(pane.path) !== pane.path
 
   // The fold: measure the bar, then fold the create group,
   // the view switch and the sort button, in that order, into the More
@@ -71,12 +76,18 @@ export function Toolbar({ onRefresh, onNewFolder, onNewFile, theme, onToggleThem
   // width the path field can still end up narrower.
   const barRef = useRef<HTMLDivElement>(null)
   const [barW, setBarW] = useState(10000)
+  const [pad, setPad] = useState(140)
   useLayoutEffect(() => {
     const el = barRef.current
     if (!el) return
-    const ro = new ResizeObserver(() => setBarW(el.clientWidth))
+    const measure = () => {
+      const css = getComputedStyle(el)
+      setBarW(el.clientWidth)
+      setPad(parseFloat(css.paddingLeft) + parseFloat(css.paddingRight))
+    }
+    const ro = new ResizeObserver(measure)
     ro.observe(el)
-    setBarW(el.clientWidth)
+    measure()
     return () => ro.disconnect()
   }, [])
   // The fold measures the search closed (32px). Opening it to 192px only
@@ -126,7 +137,7 @@ export function Toolbar({ onRefresh, onNewFolder, onNewFile, theme, onToggleThem
       APP_W(showThemeButton),
     ].filter(Boolean)
     // One gap per group: the path field's group makes the count up.
-    return PAD + groups.reduce((a, b) => a + b, 0) + groups.length * GROUP_GAP
+    return pad + groups.reduce((a, b) => a + b, 0) + groups.length * GROUP_GAP
   }
   let level = 0
   while (level < 3 && barW - fixed(level) < PATH_MIN) level++
@@ -134,23 +145,26 @@ export function Toolbar({ onRefresh, onNewFolder, onNewFile, theme, onToggleThem
   const foldView = level >= 2
   const foldSort = level >= 3
 
-  function startEdit() { setPathInput(pane.path); setEditing(true) }
+  function startEdit() { setPathInput(pane.path === THIS_PC ? '' : pane.path); setEditing(true) }
   function commitPath() {
     setEditing(false)
-    if (pathInput && pathInput !== pane.path) navigateTo(activePaneId, pathInput)
+    const typed = cleanTypedPath(pathInput)
+    if (typed && typed !== pane.path) navigateTo(activePaneId, typed)
   }
 
+  const keys = (accel: string) => `(${formatAccel(accel)})`
+  const nav = (arrow: string) => keys(`${IS_MAC ? 'Cmd' : 'Alt'}+${arrow}`)
   const VIEWS: { key: ViewMode; icon: IconName; title: string }[] = [
-    { key: 'icon', icon: 'view_icons', title: 'Icons (⌘1)' },
-    { key: 'list', icon: 'view_list', title: 'List (⌘2)' },
-    { key: 'column', icon: 'view_columns', title: 'Columns (⌘3)' },
-    { key: 'gallery', icon: 'view_gallery', title: 'Gallery (⌘4)' },
+    { key: 'icon', icon: 'view_icons', title: `Icons ${keys('Cmd+1')}` },
+    { key: 'list', icon: 'view_list', title: `List ${keys('Cmd+2')}` },
+    { key: 'column', icon: 'view_columns', title: `Columns ${keys('Cmd+3')}` },
+    { key: 'gallery', icon: 'view_gallery', title: `Gallery ${keys('Cmd+4')}` },
   ]
 
   type Action = { icon: IconName; label: string; tip: string; onClick: () => void; on?: boolean }
   const createActions: Action[] = [
-    { icon: 'refresh', label: 'Refresh', tip: 'Refresh (⌘R)', onClick: onRefresh },
-    { icon: 'new_folder', label: 'New folder', tip: 'New folder (⇧⌘N)', onClick: onNewFolder },
+    { icon: 'refresh', label: 'Refresh', tip: `Refresh ${keys(resolveAccel('refresh', {}))}`, onClick: onRefresh },
+    { icon: 'new_folder', label: 'New folder', tip: `New folder ${keys(resolveAccel('newFolder', {}))}`, onClick: onNewFolder },
     { icon: 'new_file', label: 'New file', tip: 'New file', onClick: onNewFile },
   ]
   const foldedSections: Section[] = [
@@ -162,14 +176,15 @@ export function Toolbar({ onRefresh, onNewFolder, onNewFile, theme, onToggleThem
   return (
     // The top bar (Nova › Window chrome): 53px with its edge line inside,
     // toolbar fill, the drag region; controls on elevated.
-    <div ref={barRef} onMouseDown={onBarMouseDown} className={`${(searchShown && !bare) || pressing ? '' : 'app-drag'} edge-b bg-toolbar flex items-center gap-10 h-[53px] pb-px pl-30 pr-5 flex-shrink-0`}>
+    <div ref={barRef} onMouseDown={onBarMouseDown} className={`${(searchShown && !bare) || pressing ? '' : 'app-drag'} edge-b bg-toolbar flex items-center gap-10 h-[53px] pb-px ${BAR_PAD} flex-shrink-0`}>
       {/* Settings takes the whole window under the bar, as in Lumia; the bar
           then keeps only the theme and the gear (Jasper, 2026-12-02). */}
-      {bare ? <div className="flex-1" /> : <>
+      {bare ? <div className="flex-1">{!IS_MAC && <MenuButton />}</div> : <>
       <div className="flex items-center gap-3">
-        <IconBtn icon="back" tip="Back (⌘←)" onClick={() => navigateBack(activePaneId)} disabled={!canBack} />
-        <IconBtn icon="forward" tip="Forward (⌘→)" onClick={() => navigateForward(activePaneId)} disabled={!canForward} />
-        <IconBtn icon="up" tip="Up (⌘↑)" onClick={() => navigateUp(activePaneId)} disabled={!canUp} />
+        {!IS_MAC && <MenuButton />}
+        <IconBtn icon="back" tip={`Back ${nav('Left')}`} onClick={() => navigateBack(activePaneId)} disabled={!canBack} />
+        <IconBtn icon="forward" tip={`Forward ${nav('Right')}`} onClick={() => navigateForward(activePaneId)} disabled={!canForward} />
+        <IconBtn icon="up" tip={`Up ${nav('Up')}`} onClick={() => navigateUp(activePaneId)} disabled={!canUp} />
       </div>
 
       {/* Folded buttons go into More, which takes the slot they leave: the
@@ -209,10 +224,11 @@ export function Toolbar({ onRefresh, onNewFolder, onNewFile, theme, onToggleThem
           commitPath={commitPath}
           cancel={() => setEditing(false)}
           startEdit={startEdit}
-          segments={segments}
+          path={pane.path}
           onSegment={(p, inNewTab) => (inNewTab ? usePaneStore.getState().newTab(activePaneId, p) : navigateTo(activePaneId, p))}
           virtual={
-            isRecentsMode ? { name: 'Recents', icon: 'recents' as IconName }
+            isBin ? { name: TRASH_NAME, icon: 'trash' as IconName }
+            : isRecentsMode ? { name: 'Recents', icon: 'recents' as IconName }
             : tagMeta ? { name: tagMeta.label, dot: tagMeta.hex }
             : smartFolder ? { name: smartFolder.name, icon: 'smart_folder' as IconName, detail: `${smartFolder.mode}: "${smartFolder.query}"` }
             : null
@@ -225,9 +241,22 @@ export function Toolbar({ onRefresh, onNewFolder, onNewFile, theme, onToggleThem
 
       <div className="flex items-center gap-3">
         {showThemeButton && <IconBtn icon={theme === 'dark' ? 'dark_mode' : 'light_mode'} tip="Theme" aria={`Theme: ${theme === 'dark' ? 'Dark' : 'Light'}`} onClick={onToggleTheme} />}
-        <IconBtn icon="settings" tip={settingsOpen ? 'Close' : 'Settings (⌘,)'} aria={settingsOpen ? 'Close Settings' : 'Settings'} onClick={onToggleSettings} on={settingsOpen} />
+        <IconBtn icon="settings" tip={settingsOpen ? 'Close' : `Settings ${keys('Cmd+,')}`} aria={settingsOpen ? 'Close Settings' : 'Settings'} onClick={onToggleSettings} on={settingsOpen} />
       </div>
 
+    </div>
+  )
+}
+
+/** Windows: opens the app's menu, which has no menu bar to sit in there. */
+function MenuButton() {
+  const ref = useRef<HTMLDivElement>(null)
+  return (
+    <div ref={ref} className="inline-flex">
+      <IconBtn icon="menu" tip="Menu" onClick={() => {
+        const r = ref.current!.getBoundingClientRect()
+        window.fs.popupMenu(r.left, r.bottom + 7)
+      }} />
     </div>
   )
 }
@@ -298,14 +327,14 @@ function MoreButton({ sections }: { sections: Section[] }) {
  *  at the Control rank (the last in fg), each a step up; a click on the box
  *  turns it into a text field with the accent edge. Recents, a tag and a
  *  smart folder show their name in the same box. */
-function PathField({ editing, pathInput, setPathInput, commitPath, cancel, startEdit, segments, onSegment, virtual }: {
+function PathField({ editing, pathInput, setPathInput, commitPath, cancel, startEdit, path, onSegment, virtual }: {
   editing: boolean
   pathInput: string
   setPathInput: (v: string) => void
   commitPath: () => void
   cancel: () => void
   startEdit: () => void
-  segments: string[]
+  path: string
   onSegment: (path: string, inNewTab?: boolean) => void
   virtual: { name: string; icon?: IconName; dot?: string; detail?: string } | null
 }) {
@@ -340,23 +369,23 @@ function PathField({ editing, pathInput, setPathInput, commitPath, cancel, start
     )
   }
 
+  const segments = crumbs(path)
   const MAX_SEGMENTS = 4
   const hidden = Math.max(0, segments.length - MAX_SEGMENTS)
   const visible = hidden > 0 ? segments.slice(hidden) : segments
-  const pathOf = (i: number) => '/' + segments.slice(0, i + 1).join('/')
 
   return (
     <button onClick={startEdit} aria-label="Edit path" className={`${BOX} border-line text-fg-secondary text-left hover:bg-elevated-hover`}>
-      {segments.length === 1 && segments[0] === '' ? (
-        <span className="text-fg">/</span>
+      {path === '/' || path === THIS_PC ? (
+        <span className="text-fg">{segments[0].label}</span>
       ) : (
         <>
           {hidden > 0 && (
             <>
               <span
                 className="hover:text-fg flex-shrink-0"
-                data-tip={'/' + segments.slice(0, hidden).join('/')}
-                onClick={(e) => { e.stopPropagation(); onSegment(pathOf(hidden - 1), e.metaKey) }}
+                data-tip={segments[hidden - 1].path === THIS_PC ? segments[hidden - 1].label : segments[hidden - 1].path}
+                onClick={(e) => { e.stopPropagation(); onSegment(segments[hidden - 1].path, modKey(e)) }}
               >…</span>
               <Icon name="chevron_right" className="text-[14px] text-fg-tertiary" />
             </>
@@ -370,8 +399,8 @@ function PathField({ editing, pathInput, setPathInput, commitPath, cancel, start
               <span key={abs} className={`flex items-center gap-1 min-w-0 ${last ? '' : 'overflow-hidden flex-shrink-[100]'}`}>
                 <span
                   className={`truncate max-w-[160px] ${last ? 'text-fg' : 'hover:text-fg'}`}
-                  onClick={(e) => { e.stopPropagation(); onSegment(pathOf(abs), e.metaKey) }}
-                >{seg}</span>
+                  onClick={(e) => { e.stopPropagation(); onSegment(seg.path, modKey(e)) }}
+                >{seg.label}</span>
                 {!last && <Icon name="chevron_right" className="text-[14px] text-fg-tertiary" />}
               </span>
             )

@@ -4,6 +4,11 @@ import fsSync from 'fs'
 import path from 'path'
 import os from 'os'
 import { execFile } from 'child_process'
+import { THIS_PC } from '../../shared/paths'
+import * as win from './windows'
+import { assertItem, assertName } from './guards'
+
+const IS_WINDOWS = process.platform === 'win32'
 
 export type FileEntry = {
   name: string
@@ -15,9 +20,41 @@ export type FileEntry = {
   ext: string
 }
 
+/** A disk for the sidebar's Locations. */
+export type Volume = {
+  path: string
+  name: string
+  ejectable: boolean
+  /** Not a built-in disk: USB, disc, network. */
+  external: boolean
+}
+
+/** A folder's entries minus the ones the platform hides: dot names on a Mac,
+ *  files with the Hidden attribute on Windows (where dot names show, as in
+ *  Explorer). */
+async function visibleEntries(dirPath: string, showHidden: boolean): Promise<fsSync.Dirent[]> {
+  if (!IS_WINDOWS) {
+    const entries = await fs.readdir(dirPath, { withFileTypes: true })
+    return showHidden ? entries : entries.filter((e) => !e.name.startsWith('.'))
+  }
+  const [entries, hidden] = await Promise.all([
+    fs.readdir(dirPath, { withFileTypes: true }),
+    win.hiddenNames(dirPath, showHidden),
+  ])
+  return entries.filter((e) => !hidden.has(e.name))
+}
+
+/** Whether an entry opens as a folder. On Windows that includes junctions and
+ *  folder links, which Node reports as links. */
+async function opensAsFolder(entry: fsSync.Dirent, fullPath: string): Promise<boolean> {
+  if (!IS_WINDOWS || !entry.isSymbolicLink()) return entry.isDirectory()
+  try { return (await fs.stat(fullPath)).isDirectory() } catch { return false }
+}
+
 async function readdir(dirPath: string, showHidden = false): Promise<FileEntry[]> {
-  const entries = await fs.readdir(dirPath, { withFileTypes: true })
-  const filtered = showHidden ? entries : entries.filter((e) => !e.name.startsWith('.'))
+  const virtual = IS_WINDOWS ? await win.virtualFolder(dirPath) : null
+  if (virtual) return virtual
+  const filtered = await visibleEntries(dirPath, showHidden)
   // Parallelize stat() instead of awaiting one at a time. A folder like
   // ~/Downloads (often 1k+ entries) used to take ~1s because each stat
   // blocked the next; with Promise.all it drops to <100ms on APFS. We
@@ -28,7 +65,7 @@ async function readdir(dirPath: string, showHidden = false): Promise<FileEntry[]
   const results = await Promise.all(
     filtered.map(async (entry): Promise<FileEntry | null> => {
       const fullPath = path.join(dirPath, entry.name)
-      const isDirectory = entry.isDirectory()
+      const isDirectory = await opensAsFolder(entry, fullPath)
       const ext = isDirectory ? '' : path.extname(entry.name).toLowerCase().slice(1)
       if (isDirectory) {
         // Cheap mtime via fstat would be ideal; for now use stat but it
@@ -83,9 +120,11 @@ export function registerFsHandlers() {
   // render names instantly, then pushes stat batches via 'fs:readdir:stats'
   // events keyed by requestId so size/modified backfill as the user reads.
   ipcMain.handle('fs:readdir:stream', async (e, requestId: number, dirPath: string, showHidden = false) => {
-    let entries: fsSync.Dirent[]
+    let filtered: fsSync.Dirent[] = []
+    let virtual: FileEntry[] | null = null
     try {
-      entries = await fs.readdir(dirPath, { withFileTypes: true })
+      if (IS_WINDOWS) virtual = await win.virtualFolder(dirPath)
+      if (!virtual) filtered = await visibleEntries(dirPath, showHidden)
     } catch (err: any) {
       if (err?.code === 'EPERM' || err?.code === 'EACCES') {
         const perm = new Error(`PERMISSION_DENIED: ${dirPath}`) as Error & { code: string }
@@ -94,10 +133,9 @@ export function registerFsHandlers() {
       }
       throw err
     }
-    const filtered = showHidden ? entries : entries.filter((e) => !e.name.startsWith('.'))
-    const lite: FileEntry[] = filtered.map((entry) => {
+    const lite: FileEntry[] = virtual ?? await Promise.all(filtered.map(async (entry) => {
       const fullPath = path.join(dirPath, entry.name)
-      const isDirectory = entry.isDirectory()
+      const isDirectory = await opensAsFolder(entry, fullPath)
       return {
         name: entry.name,
         path: fullPath,
@@ -107,7 +145,7 @@ export function registerFsHandlers() {
         created: 0,
         ext: isDirectory ? '' : path.extname(entry.name).toLowerCase().slice(1),
       }
-    })
+    }))
     lite.sort((a, b) => {
       if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
       return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
@@ -152,13 +190,15 @@ export function registerFsHandlers() {
   // POSIX ownership + permissions for Get Info. mode/uid/gid come from stat
   // (instant); owner/group *names* are resolved via macOS `stat -f` since
   // Node has no built-in uid→name lookup. Name resolution is best-effort —
-  // on failure we fall back to the numeric ids.
+  // on failure we fall back to the numeric ids. Null on Windows: it has
+  // access lists instead, and Node's mode there means nothing.
   ipcMain.handle('fs:permissions', async (_e, filePath: string): Promise<{
     octal: string
     symbolic: string
     owner: string
     group: string
-  }> => {
+  } | null> => {
+    if (IS_WINDOWS) return null
     const st = await fs.stat(filePath)
     const perm = st.mode & 0o777
     const octal = perm.toString(8).padStart(3, '0')
@@ -222,10 +262,15 @@ export function registerFsHandlers() {
   })
 
   ipcMain.handle('fs:rename', async (_e, src: string, dest: string) => {
+    assertItem(src, dest)
+    assertName(dest)
+    // Its name there is the bin's own key for the item.
+    if (IS_WINDOWS && win.isRecycled(src)) throw new Error('Restore it from the Recycle Bin first')
     await fs.rename(src, dest)
   })
 
   ipcMain.handle('fs:copy', async (_e, src: string, dest: string) => {
+    assertItem(src, dest)
     const stat = await fs.stat(src)
     if (stat.isDirectory()) {
       await fs.cp(src, dest, { recursive: true })
@@ -235,6 +280,7 @@ export function registerFsHandlers() {
   })
 
   ipcMain.handle('fs:delete', async (_e, filePath: string) => {
+    assertItem(filePath)
     await shell.trashItem(filePath)
   })
 
@@ -264,7 +310,9 @@ export function registerFsHandlers() {
     const failed: string[] = []
     for (const p of paths) {
       try {
+        assertItem(p)
         await fs.rm(p, { recursive: true, force: true })
+        if (IS_WINDOWS) await win.forgetRecycled(p)
       } catch (err) {
         console.warn('permanent delete failed', p, err)
         failed.push(p)
@@ -279,6 +327,8 @@ export function registerFsHandlers() {
   // corresponding trashed file. Best-effort: falls back to basename if
   // diffing fails (e.g. permission issue reading ~/.Trash).
   ipcMain.handle('fs:trashWithUndo', async (_e, paths: string[]): Promise<{ src: string; dst: string }[]> => {
+    assertItem(...paths)
+    if (IS_WINDOWS) return win.recycleWithUndo(paths)
     const trashDir = path.join(os.homedir(), '.Trash')
     const trashed: { src: string; dst: string }[] = []
     for (const p of paths) {
@@ -310,6 +360,7 @@ export function registerFsHandlers() {
   })
 
   ipcMain.handle('fs:move', async (_e, src: string, dest: string) => {
+    assertItem(src, dest)
     try {
       await fs.rename(src, dest)
     } catch (err: any) {
@@ -322,15 +373,22 @@ export function registerFsHandlers() {
         throw err
       }
     }
+    if (IS_WINDOWS) await win.forgetRecycled(src)
   })
 
-  ipcMain.handle('fs:trashPath', () => path.join(os.homedir(), '.Trash'))
+  // Put items back where they were deleted from (Windows only: the Mac's
+  // Trash doesn't tell other apps where an item came from).
+  ipcMain.handle('fs:restore', (_e, paths: string[]) =>
+    IS_WINDOWS ? win.restoreRecycled(paths) : Promise.reject(new Error('Not available on this system')))
+
+  ipcMain.handle('fs:trashPath', () => IS_WINDOWS ? win.recycleBinPath() : path.join(os.homedir(), '.Trash'))
 
   // Whether the user's Trash holds anything (.DS_Store doesn't count), for
   // the sidebar's Empty Trash. Null when the app can't read it (no Full
   // Disk Access), so the button stays usable.
   ipcMain.handle('fs:trashHasItems', async () => {
     try {
+      if (IS_WINDOWS) return await win.recycleBinHasItems()
       const names = await fs.readdir(path.join(os.homedir(), '.Trash'))
       return names.some((n) => n !== '.DS_Store' && n !== '.localized')
     } catch {
@@ -341,13 +399,21 @@ export function registerFsHandlers() {
   // The disks Finder shows under /Volumes: real mount points without the
   // nobrowse flag. macOS mounts its own volumes there nobrowse (Recovery),
   // and /Volumes/Macintosh HD is only a link to /, so neither is listed.
-  ipcMain.handle('fs:listVolumes', () => browsableVolumes())
+  // On Windows: every drive with a disk in it, the system drive included.
+  ipcMain.handle('fs:listVolumes', async (): Promise<Volume[]> => IS_WINDOWS
+    ? win.listDrives()
+    : (await browsableVolumes()).map((p) => ({ path: p, name: path.basename(p), ejectable: true, external: true })))
+
+  // Explorer's Quick access folders. The Mac's Finder favorites aren't
+  // readable by other apps, so there are none there.
+  ipcMain.handle('fs:quickAccess', () => IS_WINDOWS ? win.quickAccessFolders() : [])
 
   // Eject a mounted volume on macOS via `diskutil eject`. Resolves only on
   // success; rejects with stderr text so the renderer can surface it.
   // Refuses anything the sidebar wouldn't list and anything on the startup
   // disk: `diskutil eject` acts on the whole disk, not just the volume.
   ipcMain.handle('fs:eject', async (_e, volumePath: string) => {
+    if (IS_WINDOWS) return win.ejectDrive(volumePath)
     if (!(await browsableVolumes()).includes(volumePath)) {
       throw new Error("This isn't a disk you can eject")
     }
@@ -364,6 +430,7 @@ export function registerFsHandlers() {
   })
 
   ipcMain.handle('fs:emptyTrash', async () => {
+    if (IS_WINDOWS) return win.emptyRecycleBin()
     await new Promise<void>((resolve, reject) => {
       execFile('osascript', ['-e', 'tell application "Finder" to empty trash'], (err) => {
         if (err) reject(err)
@@ -373,6 +440,8 @@ export function registerFsHandlers() {
   })
 
   ipcMain.handle('fs:mkdir', async (_e, dirPath: string) => {
+    assertItem(dirPath)
+    assertName(dirPath)
     await fs.mkdir(dirPath, { recursive: true })
   })
 
@@ -391,6 +460,7 @@ export function registerFsHandlers() {
   })
 
   ipcMain.handle('fs:specialPaths', () => {
+    if (IS_WINDOWS) return win.windowsSpecialPaths()
     const home = os.homedir()
     return {
       home,
@@ -403,7 +473,7 @@ export function registerFsHandlers() {
       applications: '/Applications',
       volumes: '/Volumes',
       root: '/',
-      icloud: path.join(home, 'Library/Mobile Documents/com~apple~CloudDocs'),
+      cloud: [{ label: 'iCloud Drive', path: path.join(home, 'Library/Mobile Documents/com~apple~CloudDocs') }],
     }
   })
 
@@ -433,6 +503,7 @@ export function registerFsHandlers() {
   // can't be used here.
   ipcMain.handle('clipboard:writeFiles', (_e, paths: string[]) => {
     if (!paths.length) return
+    if (IS_WINDOWS) return win.writeClipboardFiles(paths)
     const escape = (s: string) =>
       s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     const plist =
@@ -445,6 +516,8 @@ export function registerFsHandlers() {
   })
 
   ipcMain.handle('fs:writeFile', async (_e, filePath: string, content = '') => {
+    assertItem(filePath)
+    assertName(filePath)
     await fs.writeFile(filePath, content, { flag: 'wx' }) // wx fails if exists
   })
 
@@ -457,6 +530,7 @@ export function registerFsHandlers() {
   const SKIP_DIRS = new Set([
     'node_modules', '.git', '.cache', 'Library', '.Trash',
     'Cache', 'Caches', '.npm', '.yarn', '.cargo', '.rustup',
+    ...(IS_WINDOWS ? ['AppData', '$Recycle.Bin', 'System Volume Information'] : []),
   ])
 
   // Build a text predicate from a query string supporting:
@@ -522,6 +596,11 @@ export function registerFsHandlers() {
   ): Promise<FileEntry[]> {
     if (results.length >= maxResults || depth > maxDepth) return results
     let entries: fsSync.Dirent[] = []
+    // A search in This PC goes through each drive.
+    if (dir === THIS_PC) {
+      for (const d of await win.listDrives()) await walkSearch(d.path, predicate, maxResults, maxDepth, depth, results)
+      return results
+    }
     try {
       entries = (await fs.readdir(dir, { withFileTypes: true })) as unknown as fsSync.Dirent[]
     } catch { return results }
@@ -617,10 +696,10 @@ export function registerFsHandlers() {
   })
 
   ipcMain.handle('fs:readdirsOnly', async (_e, dirPath: string) => {
-    const entries = await fs.readdir(dirPath, { withFileTypes: true })
+    const entries = await visibleEntries(dirPath, false)
     const dirs: FileEntry[] = []
     for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+      if (!entry.isDirectory()) continue
       const fullPath = path.join(dirPath, entry.name)
       dirs.push({ name: entry.name, path: fullPath, isDirectory: true, size: 0, modified: 0, ext: '' })
     }
@@ -629,6 +708,7 @@ export function registerFsHandlers() {
   })
 
   ipcMain.handle('shell:openInTerminal', (_e, dirPath: string, appName?: string) => {
+    if (IS_WINDOWS) return win.openTerminal(dirPath, appName?.trim() ?? '')
     // Empty / missing appName falls back to macOS's stock Terminal.app —
     // there's no real "OS default terminal" concept on macOS, so Terminal
     // is the sensible baseline.
@@ -653,6 +733,10 @@ export function registerFsHandlers() {
       count++
     }
     const destPath = path.join(dir, archiveName)
+    if (IS_WINDOWS) {
+      await win.zipItems(destPath, filePaths)
+      return destPath
+    }
     await new Promise<void>((resolve, reject) => {
       execFile('zip', ['-r', destPath, ...names], { cwd: dir }, (err) => {
         if (err) reject(err)
@@ -664,6 +748,7 @@ export function registerFsHandlers() {
 
   ipcMain.handle('fs:unzip', async (_e, zipPath: string) => {
     const dir = path.dirname(zipPath)
+    if (IS_WINDOWS) return win.unzipTo(zipPath, dir)
     await new Promise<void>((resolve, reject) => {
       execFile('unzip', ['-o', zipPath, '-d', dir], (err) => {
         if (err) reject(err)
@@ -677,6 +762,7 @@ export function registerFsHandlers() {
   // entry mirrors fs:readdir's FileEntry shape so the UI can render it
   // the same way.
   ipcMain.handle('fs:listZip', async (_e, zipPath: string): Promise<{ name: string; path: string; isDirectory: boolean; size: number; modified: number; ext: string }[]> => {
+    if (IS_WINDOWS) return win.listZipEntries(zipPath)
     return new Promise((resolve, reject) => {
       execFile('unzip', ['-l', zipPath], { maxBuffer: 32 * 1024 * 1024 }, (err, stdout) => {
         if (err) return reject(err)
@@ -816,6 +902,7 @@ export function registerFsHandlers() {
   })
 
   ipcMain.handle('apps:list', async () => {
+    if (IS_WINDOWS) return win.startMenuApps()
     const home = os.homedir()
     const dirs = ['/Applications', '/System/Applications', path.join(home, 'Applications')]
     const apps: { name: string; path: string }[] = []
@@ -838,6 +925,7 @@ export function registerFsHandlers() {
 
   ipcMain.handle('apps:openWith', async (_e, appPath: string, filePaths: string[]) => {
     if (!filePaths.length) return
+    if (IS_WINDOWS) return win.openWithApp(appPath, filePaths)
     await new Promise<void>((resolve, reject) => {
       execFile('open', ['-a', appPath, ...filePaths], (err) => {
         if (err) reject(err)
@@ -847,13 +935,22 @@ export function registerFsHandlers() {
   })
 
   ipcMain.handle('apps:chooseAndOpen', async (_e, filePaths: string[]) => {
+    // Windows' own dialog takes one file; for more, pick the program.
+    if (IS_WINDOWS && filePaths.length === 1) {
+      await win.openWithDialog(filePaths[0])
+      return null
+    }
     const result = await dialog.showOpenDialog({
-      defaultPath: '/Applications',
+      defaultPath: IS_WINDOWS ? process.env.ProgramFiles : '/Applications',
       properties: ['openFile'],
-      filters: [{ name: 'Applications', extensions: ['app'] }],
+      filters: [{ name: 'Applications', extensions: [IS_WINDOWS ? 'exe' : 'app'] }],
     })
     if (result.canceled || !result.filePaths.length) return null
     const appPath = result.filePaths[0]
+    if (IS_WINDOWS) {
+      await win.openWithApp(appPath, filePaths)
+      return appPath
+    }
     await new Promise<void>((resolve, reject) => {
       execFile('open', ['-a', appPath, ...filePaths], (err) => {
         if (err) reject(err)
@@ -865,7 +962,7 @@ export function registerFsHandlers() {
 
   ipcMain.handle('fs:gitStatus', (_e, dirPath: string) => {
     return new Promise<Record<string, string>>((resolve) => {
-      execFile('git', ['-C', dirPath, 'status', '--porcelain'], (err, stdout) => {
+      execFile('git', ['-C', dirPath, 'status', '--porcelain'], { windowsHide: true }, (err, stdout) => {
         if (err) { resolve({}); return }
         const result: Record<string, string> = {}
         for (const line of stdout.split('\n')) {

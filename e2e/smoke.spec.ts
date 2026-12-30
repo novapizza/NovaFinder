@@ -5,7 +5,7 @@ test('app launches with main UI rendered', async ({ firstWindow }) => {
   await expect(firstWindow).toHaveTitle(/NovaFinder|Nova/i)
 
   // Sidebar is part of every session — Favorites group is always present
-  const sidebar = firstWindow.locator('aside, [class*="sidebar"]').first()
+  const sidebar = firstWindow.getByRole('button', { name: 'Favorites' })
   await expect(sidebar).toBeVisible()
 
   // File list area should mount

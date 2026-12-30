@@ -1,6 +1,8 @@
 // Match KeyboardEvents against Electron-style accelerator strings, and record
 // new ones from a keypress. Shared canonical format lives in shared/commands.
 
+import { IS_MAC } from '../../shared/platform'
+
 // The layout-independent token for an event's main key, e.g. "N", "1",
 // "Space", "Backspace". Uses e.code for letters/digits so that Option-key
 // character composition on macOS (⌥T → "†") doesn't break matching.
@@ -40,11 +42,14 @@ function parse(accel: string): Wanted | null {
 }
 
 /** True when the event exactly matches the accelerator (modifiers and key). */
-export function matchesAccel(e: KeyboardEvent, accel: string): boolean {
+export function matchesAccel(e: KeyboardEvent, accel: string, mac = IS_MAC): boolean {
   if (!accel) return false
   const w = parse(accel)
   if (!w) return false
-  if (e.metaKey !== w.cmd || e.ctrlKey !== w.ctrl || e.altKey !== w.alt || e.shiftKey !== w.shift) return false
+  // Windows has no Cmd: there it means Ctrl.
+  const cmd = mac && w.cmd
+  const ctrl = w.ctrl || (!mac && w.cmd)
+  if (e.metaKey !== cmd || e.ctrlKey !== ctrl || e.altKey !== w.alt || e.shiftKey !== w.shift) return false
   const tok = eventToken(e)
   return tok !== null && tok.toLowerCase() === w.key.toLowerCase()
 }
@@ -56,6 +61,8 @@ export function matchesAccel(e: KeyboardEvent, accel: string): boolean {
 export function accelFromEvent(e: KeyboardEvent): string | null {
   const tok = eventToken(e)
   if (!tok) return null
+  // The Windows key belongs to the system.
+  if (!IS_MAC && e.metaKey) return null
   const parts: string[] = []
   if (e.ctrlKey) parts.push('Ctrl')
   if (e.altKey) parts.push('Alt')

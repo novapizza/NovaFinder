@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { FileEntry } from './useDirectory'
 import { isImageExt } from '../../lib/fileIcons'
 import { novaFileUrl, formatSize, formatDate } from '../../lib/formatters'
+import { modKey } from '../../../shared/platform'
 import { FileIcon } from '../FileIcon'
 
 type Props = {
@@ -71,7 +72,7 @@ export function GalleryView({ entries, selection, onSelect, onOpen, onContextMen
               data-path={entry.path}
               ref={isActive ? activeRef : null}
               onClick={(e) => onSelect(entry.path, { meta: e.metaKey || e.ctrlKey, shift: e.shiftKey })}
-              onDoubleClick={(e) => onOpen(entry, e.metaKey)}
+              onDoubleClick={(e) => onOpen(entry, modKey(e))}
               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(e, entry.path) }}
               className="group relative flex-shrink-0 flex flex-col rounded-lg bg-elevated overflow-hidden"
               style={{ width: 84 }}

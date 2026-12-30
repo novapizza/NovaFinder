@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, screen } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, screen } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import {
@@ -32,6 +32,12 @@ function save() {
 
 export function getInterfaceSize() { return current }
 
+/** Windows' own window buttons, drawn over the top bar's right end: see-through,
+ *  as tall as the zoomed bar above its edge line, in the theme's text colour. */
+export function titleBarOverlay(theme: 'light' | 'dark'): Electron.TitleBarOverlayOptions {
+  return { color: '#00000000', symbolColor: theme === 'light' ? '#1f1f1f' : '#f0f0f0', height: Math.round(52 * current) }
+}
+
 /** BrowserWindow options that start a window at the current size, so
  *  nothing shows at 100% first. The zoom goes in `webPreferences`. */
 export function interfaceSizeWindowOptions(): Pick<Electron.BrowserWindowConstructorOptions, 'minWidth' | 'minHeight' | 'trafficLightPosition'> {
@@ -46,6 +52,7 @@ function applyTo(win: BrowserWindow) {
   // No pinch zoom: the size stays on a step.
   wc.setVisualZoomLevelLimits(1, 1).catch(() => {})
   if (process.platform === 'darwin') win.setWindowButtonPosition(trafficLightPosition(current))
+  if (process.platform === 'win32') win.setTitleBarOverlay(titleBarOverlay(nativeTheme.shouldUseDarkColors ? 'dark' : 'light'))
   const workArea = screen.getDisplayMatching(win.getBounds()).workArea
   const min = minimumSize(BASE_MIN_SIZE, current, workArea)
   win.setMinimumSize(min.width, min.height)

@@ -1,5 +1,6 @@
 import { usePaneStore, type PaneId } from '../store/paneStore'
-import { RECENTS_PATH } from '../store/recentsStore'
+import { placeName } from '../lib/places'
+import { formatAccel } from '../../shared/commands'
 import { Icon } from './Icon'
 import { OnStrip } from './OnStrip'
 import { ICON_BUTTON } from './button-classes'
@@ -22,19 +23,11 @@ export function TabBar({ paneId }: Props) {
   const closeTab = usePaneStore((s) => s.closeTab)
   const newTab = usePaneStore((s) => s.newTab)
 
-  function tabLabel(path: string): string {
-    if (path === RECENTS_PATH) return 'Recents'
-    if (path === '/' || !path) return '/'
-    if (path.endsWith('/.Trash')) return 'Trash'
-    const seg = path.split('/').filter(Boolean).pop()
-    return seg ?? path
-  }
-
   return (
     <div role="tablist" className="flex items-center gap-3 p-2.5 bg-toolbar edge-b flex-shrink-0 overflow-x-auto overflow-y-hidden">
       {tabs.map((t) => {
         const active = t.id === activeId
-        const label = tabLabel(t.path)
+        const label = placeName(t.path)
         return (
           <div
             key={t.id}
@@ -48,7 +41,7 @@ export function TabBar({ paneId }: Props) {
             <span className="truncate">{label}</span>
             <button
               onClick={(e) => { e.stopPropagation(); closeTab(paneId, t.id) }}
-              data-tip="Close tab (⌘W)"
+              data-tip={`Close tab (${formatAccel('Cmd+W')})`}
               aria-label={`Close ${label}`}
               className={`w-5 h-5 inline-flex items-center justify-center rounded-md text-fg-secondary hover:text-fg flex-shrink-0 ${active ? '' : 'invisible group-hover/on:visible'}`}
             >
@@ -60,7 +53,7 @@ export function TabBar({ paneId }: Props) {
       })}
       <button
         onClick={() => newTab(paneId)}
-        data-tip="New tab (⌘T)"
+        data-tip={`New tab (${formatAccel('Cmd+T')})`}
         aria-label="New tab"
         className={ICON_BUTTON}
       >

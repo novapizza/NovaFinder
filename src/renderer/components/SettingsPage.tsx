@@ -1,3 +1,4 @@
+import { IS_MAC, TRASH_NAME } from '../../shared/platform'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSettingsStore, useAllTagDefs, SIDEBAR_ITEMS, isSidebarItemHidden, isSidebarTagHidden, type SidebarItemId } from '../store/settingsStore'
 import { TAG_COLORS } from '../store/tagStore'
@@ -157,9 +158,17 @@ function ResetButton({ onClick, what }: { onClick: () => void; what: string }) {
 
 /* ── General ── */
 
-// Common macOS terminal apps. The value is the app name `open -a` expects.
-// "" means the system default (Terminal).
-const TERMINAL_OPTIONS: { value: string; label: string }[] = [
+// Common terminal apps. The value is the app name `open -a` expects on a
+// Mac, the program's name on Windows. "" means the system default (Terminal;
+// Windows Terminal, or PowerShell where that isn't installed).
+const TERMINAL_OPTIONS: { value: string; label: string }[] = !IS_MAC ? [
+  { value: '', label: 'Windows Terminal (default)' },
+  { value: 'powershell', label: 'Windows PowerShell' },
+  { value: 'pwsh', label: 'PowerShell 7' },
+  { value: 'cmd', label: 'Command Prompt' },
+  { value: 'alacritty', label: 'Alacritty' },
+  { value: 'wezterm-gui', label: 'WezTerm' },
+] : [
   { value: '', label: 'Terminal (default)' },
   { value: 'iTerm', label: 'iTerm' },
   { value: 'Warp', label: 'Warp' },
@@ -182,7 +191,7 @@ function GeneralPage() {
 
   return (
     <Group>
-      <Row label="Open folders in" description="The app that Open in Terminal (⌥⌘T) uses.">
+      <Row label="Open folders in" description={`The app that Open in Terminal (${formatAccel(resolveAccel('openInTerminal', {}))}) uses.`}>
         <div className="flex items-center gap-3 flex-shrink-0">
           {terminalApp !== '' && (
             <ResetButton what="terminal app" onClick={() => { setSetting('terminalApp', ''); setMode('preset'); setCustom('') }} />
@@ -581,7 +590,7 @@ const COMMAND_LABEL: Record<CommandId, string> = {
   getInfo: 'Get info',
   rename: 'Rename',
   duplicate: 'Duplicate',
-  moveToTrash: 'Move to Trash',
+  moveToTrash: `Move to ${TRASH_NAME}`,
   deletePermanent: 'Delete immediately',
   copyPath: 'Copy path',
   openInTerminal: 'Open in Terminal',
@@ -595,6 +604,7 @@ const MOD_SYMBOLS = new Set(['⌃', '⌥', '⇧', '⌘'])
  *  order formatAccel already writes). */
 function capsOf(accel: string): string[] {
   const shown = formatAccel(accel)
+  if (!IS_MAC) return shown ? shown.split('+') : []
   const caps: string[] = []
   let i = 0
   while (i < shown.length && MOD_SYMBOLS.has(shown[i])) caps.push(shown[i++])

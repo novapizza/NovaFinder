@@ -7,7 +7,7 @@ import {
   Tag, Trash2, TriangleAlert, Undo2, X,
   PanelLeft, Keyboard, SlidersHorizontal, Pencil, AppWindow, RotateCcw, Minus, Play, CloudOff, ArrowRight,
   Replace, SkipForward, FileCode, Star, Hash, Type, Calendar, Link, Files, Ban, Redo2, Scissors,
-  ClipboardPaste, FolderInput, ListOrdered, Layers, Ellipsis, BrushCleaning, Palette,
+  ClipboardPaste, FolderInput, ListOrdered, Layers, Ellipsis, BrushCleaning, Palette, Menu,
 } from 'lucide-react'
 
 /* The one icon component (Nova › Icons). Size comes from the font size,
@@ -124,6 +124,7 @@ const ICONS = {
   move_to: FolderInput,
   ordered: ListOrdered,
   more: Ellipsis,
+  menu: Menu,
 } satisfies Record<string, SvgIcon>
 
 export type IconName = keyof typeof ICONS

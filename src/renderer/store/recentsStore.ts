@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { isInRecycleBin } from '../../shared/paths'
 
 export const RECENTS_PATH = '__nova:recents__'
 
@@ -20,6 +21,7 @@ type State = {
 export const useRecentsStore = create<State>((set, get) => ({
   recents: load(),
   add: (entry) => {
+    if (isInRecycleBin(entry.path)) return
     const next = [
       { ...entry, openedAt: Date.now() },
       ...get().recents.filter((r) => r.path !== entry.path),

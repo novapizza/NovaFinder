@@ -3,6 +3,7 @@ import { Dialog, Name } from './Dialog'
 import { Icon } from './Icon'
 import { BUTTON, TEXT_FIELD } from './button-classes'
 import { toastError } from '../lib/toast'
+import { basename } from '../../shared/paths'
 
 type App = { name: string; path: string }
 
@@ -31,7 +32,7 @@ export function OpenWithModal({ filePaths, onClose }: Props) {
   }, [apps, query])
 
   const fileLabel = filePaths.length === 1
-    ? filePaths[0].split('/').pop() ?? filePaths[0]
+    ? basename(filePaths[0])
     : `${filePaths.length} items`
 
   async function open(appPath: string) {

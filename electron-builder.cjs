@@ -1,6 +1,7 @@
 /**
- * electron-builder config for macOS CI publish.
+ * electron-builder config for macOS CI publish, and for local Windows builds.
  * Usage: pnpm exec electron-builder --mac --publish always --config electron-builder.cjs
+ *        npm run package:win   (installer in dist/, unsigned, not published)
  *
  * Publish target : Cloudflare R2 (S3-compatible)
  * Env vars required:
@@ -38,6 +39,12 @@ module.exports = {
     writeUpdateInfo: false,
   },
 
+  win: {
+    target: [{ target: 'nsis', arch: ['x64'] }],
+    artifactName: '${productName}-${version}-win-${arch}.${ext}',
+    icon: 'assets/icon.png',
+  },
+
   files: [
     'out/**/*',
     '!**/{.DS_Store,.idea,.vscode,*.md,*.map,*.test.*,__tests__,test,tests,coverage}',
@@ -51,7 +58,9 @@ module.exports = {
     { from: 'assets/icon.png', to: 'icon.png' },
   ],
 
-  publish: {
+  // Only where the release credentials are (CI): electron-builder refuses an
+  // empty bucket, even for a local build that publishes nothing.
+  publish: !process.env.R2_RELEASES_BUCKET ? null : {
     provider: 's3',
     bucket: process.env.R2_RELEASES_BUCKET,
     endpoint: `https://${process.env.R2_RELEASES_ACCOUNT_ID}.r2.cloudflarestorage.com`,

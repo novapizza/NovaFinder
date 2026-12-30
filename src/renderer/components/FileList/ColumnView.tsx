@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePaneStore, type SortKey } from '../../store/paneStore'
 import { useDirectory, type FileEntry } from './useDirectory'
 import { FileIcon } from '../FileIcon'
+import { modKey } from '../../../shared/platform'
 import { Icon } from '../Icon'
 import { useRecentsStore } from '../../store/recentsStore'
 import { sortEntries } from '../../lib/sort'
@@ -228,7 +229,7 @@ function ColumnPanel({ path, showHidden, selectedPath, multiSelection, sortKey, 
             entry={entry}
             selected={multiSelection ? multiSelection.includes(entry.path) : selectedPath === entry.path}
             onClick={(e) => onSelect(entry, { meta: e.metaKey || e.ctrlKey, shift: e.shiftKey }, sorted)}
-            onDoubleClick={(e) => onOpen(entry, e.metaKey)}
+            onDoubleClick={(e) => onOpen(entry, modKey(e))}
             onContextMenu={(e) => onContextMenu(e, entry)}
           />
         ))}

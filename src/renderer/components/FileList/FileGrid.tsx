@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { FileEntry } from './useDirectory'
 import { isImageExt } from '../../lib/fileIcons'
 import { novaFileUrl } from '../../lib/formatters'
+import { modKey } from '../../../shared/platform'
 import { useClipboardStore } from '../../store/clipboardStore'
 import { FileIcon } from '../FileIcon'
 import { TagDots } from '../TagDots'
@@ -211,7 +212,7 @@ function GridTile({ entry, selected, onSelect, onOpen, onRename, onContextMenu, 
         if (paths.length) onDropOnFolder?.(entry.path, paths)
       }}
       onClick={(e) => onSelect(entry.path, { meta: e.metaKey || e.ctrlKey, shift: e.shiftKey })}
-      onDoubleClick={(e) => onOpen(entry, e.metaKey)}
+      onDoubleClick={(e) => onOpen(entry, modKey(e))}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(e, entry.path) }}
       className={CARD}
     >

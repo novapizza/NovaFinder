@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import path from 'path-browserify'
+import * as path from '../../shared/paths'
 import { Dialog } from './Dialog'
 import { Icon } from './Icon'
 import { MessageBox } from './MessageBox'
@@ -66,7 +66,7 @@ export function BatchRenameModal({ paths, onClose, onDone }: Props) {
 
   const previews = useMemo(() => {
     return paths.map((p, i) => {
-      const name = p.split('/').pop() ?? p
+      const name = path.basename(p) || p
       const next = applyRule(name, i, rule)
       return { path: p, before: name, after: next, changed: next !== name }
     })
@@ -76,7 +76,7 @@ export function BatchRenameModal({ paths, onClose, onDone }: Props) {
     const seen = new Map<string, number>()
     const dups = new Set<string>()
     for (const p of previews) {
-      const key = (p.path.split('/').slice(0, -1).join('/')) + '/' + p.after
+      const key = path.join(path.dirname(p.path), p.after)
       if (seen.has(key)) dups.add(p.after)
       seen.set(key, (seen.get(key) ?? 0) + 1)
     }
@@ -91,10 +91,10 @@ export function BatchRenameModal({ paths, onClose, onDone }: Props) {
     const temps: { path: string; tempPath: string; finalPath: string; finalName: string }[] = []
     for (let i = 0; i < changes.length; i++) {
       const p = changes[i]
-      const dir = p.path.split('/').slice(0, -1).join('/')
+      const dir = path.dirname(p.path)
       const tempName = `.__novarename_${stamp}_${i}__`
-      const tempPath = `${dir}/${tempName}`
-      const finalPath = `${dir}/${p.after}`
+      const tempPath = path.join(dir, tempName)
+      const finalPath = path.join(dir, p.after)
       try {
         await window.fs.rename(p.path, tempPath)
         temps.push({ path: p.path, tempPath, finalPath, finalName: p.after })

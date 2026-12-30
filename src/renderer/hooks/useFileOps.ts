@@ -1,10 +1,21 @@
-import path from 'path-browserify'
+import * as path from '../../shared/paths'
+import { TRASH_NAME } from '../../shared/platform'
 import { usePaneStore } from '../store/paneStore'
 import { useClipboardStore } from '../store/clipboardStore'
 import { useHistoryStore } from '../store/historyStore'
 import { askConflict, type ConflictAction } from '../store/conflictStore'
 import { useProgressStore } from '../store/progressStore'
 import { toast, toastError } from '../lib/toast'
+
+/** Whether an action may touch these items; says why when it may not. A
+ *  drive isn't an item to move or delete, and an item in the Recycle Bin
+ *  goes by a code name there, so it has to be restored first. The main
+ *  process refuses drives too; this is the friendly half. */
+function allowed(paths: string[], what: string, binToo = true): boolean {
+  if (paths.some(path.isRoot)) { toastError(`Couldn't ${what}`, 'This is a whole drive'); return false }
+  if (binToo && paths.some(path.isInRecycleBin)) { toastError(`Couldn't ${what}`, 'Restore it from the Recycle Bin first'); return false }
+  return true
+}
 
 export function useFileOps(onReload?: (removedPaths?: string[]) => void) {
   const { panes, activePaneId, setSelection } = usePaneStore()
@@ -14,11 +25,13 @@ export function useFileOps(onReload?: (removedPaths?: string[]) => void) {
   const activePane = panes[activePaneId]
 
   async function cut(paths: string[]) {
+    if (!allowed(paths, 'cut')) return
     setCut(paths)
     setSelection(activePaneId, paths)
   }
 
   async function copy(paths: string[]) {
+    if (!allowed(paths, 'copy')) return
     setCopy(paths)
     setSelection(activePaneId, paths)
     // Also place real file refs on the system clipboard so they can be pasted
@@ -115,6 +128,7 @@ export function useFileOps(onReload?: (removedPaths?: string[]) => void) {
   }
 
   async function duplicate(paths: string[]) {
+    if (!allowed(paths, 'duplicate')) return
     const created: string[] = []
     const progress = useProgressStore.getState()
     const showProgress = paths.length >= 2
@@ -148,11 +162,14 @@ export function useFileOps(onReload?: (removedPaths?: string[]) => void) {
   }
 
 async function deleteFiles(paths: string[]) {
+    // In the Recycle Bin, Delete means for good, as in Explorer.
+    if (paths.length && paths.every(path.isInRecycleBin)) return deletePermanent(paths)
+    if (!allowed(paths, 'delete')) return
     let pairs: { src: string; dst: string }[] = []
     try {
       pairs = await window.fs.trashWithUndo(paths)
     } catch (e) {
-      toastError("Couldn't move to Trash", e)
+      toastError(`Couldn't move to ${TRASH_NAME}`, e)
     }
     if (pairs.length) pushHistory({ kind: 'trash', pairs })
     setSelection(activePaneId, [])
@@ -162,7 +179,7 @@ async function deleteFiles(paths: string[]) {
   // Permanent, irreversible delete (bypasses Trash, no undo). Confirms via a
   // native dialog first.
   async function deletePermanent(paths: string[]) {
-    if (!paths.length) return
+    if (!paths.length || !allowed(paths, 'delete', false)) return
     const ok = await window.fs.confirmDelete(paths.length)
     if (!ok) return
     let failed: string[] = []
@@ -174,6 +191,19 @@ async function deleteFiles(paths: string[]) {
     if (failed.length) toastError(failed.length === 1 ? "Couldn't delete 1 item" : `Couldn't delete ${failed.length} items`)
     setSelection(activePaneId, [])
     onReload?.(paths.filter((p) => !failed.includes(p)))
+  }
+
+  /** Put items from the Recycle Bin back where they came from (Windows). */
+  async function restore(paths: string[]) {
+    try {
+      const failed = await window.fs.restore(paths)
+      if (failed.length) toastError("Couldn't restore", failed.join('\n'))
+      else toast(paths.length === 1 ? 'Item restored' : 'Items restored', { kind: 'success' })
+    } catch (e) {
+      toastError("Couldn't restore", e)
+    }
+    setSelection(activePaneId, [])
+    onReload?.()
   }
 
   async function newFolder(parentDir: string, name: string) {
@@ -200,5 +230,5 @@ async function deleteFiles(paths: string[]) {
     onReload?.()
   }
 
-  return { cut, copy, paste, duplicate, copyPath, deleteFiles, deletePermanent, newFolder, newFile, rename }
+  return { cut, copy, paste, duplicate, copyPath, deleteFiles, deletePermanent, restore, newFolder, newFile, rename }
 }

@@ -1,7 +1,7 @@
 import { test as base, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 
 // Per-test fixtures:
 //   - `app`        : a freshly launched Electron instance with isolated HOME
@@ -29,7 +29,8 @@ export const test = base.extend<Fixtures>({
     const cleanEnv: NodeJS.ProcessEnv = { ...process.env, HOME: homeDir }
     delete cleanEnv.ELECTRON_RUN_AS_NODE
     const app = await electron.launch({
-      args: [mainEntry],
+      // Windows ignores HOME, so the profile is moved by hand there.
+      args: [mainEntry, ...(process.platform === 'win32' ? [`--user-data-dir=${join(homeDir, 'profile')}`] : [])],
       cwd: projectRoot,
       env: cleanEnv,
       timeout: 60_000,
@@ -41,7 +42,8 @@ export const test = base.extend<Fixtures>({
     app.process().stderr?.on('data', (b) => process.stderr.write(`[electron-stderr] ${b}`))
     await use(app)
     await app.close().catch(() => {})
-    rmSync(homeDir, { recursive: true, force: true })
+    // Windows holds on to the profile's files for a moment after the exit.
+    rmSync(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   },
 
   firstWindow: async ({ app }, use) => {
@@ -62,8 +64,11 @@ export const test = base.extend<Fixtures>({
     mkdirSync(join(dir, 'subdir'))
     writeFileSync(join(dir, 'subdir', 'nested.txt'), 'nested')
     await use(dir)
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   },
 })
+
+/** A row by file name, on either platform's path separator. */
+export const row = (name: string) => `[data-path$=${JSON.stringify(sep + name)}]`
 
 export { expect } from '@playwright/test'

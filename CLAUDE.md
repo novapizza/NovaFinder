@@ -1,8 +1,22 @@
 # NovaFinder (nova-directory)
 
-A macOS file manager built with Electron + React + Vite (electron-vite). Source
+A file manager for macOS and Windows built with Electron + React + Vite (electron-vite). Source
 layout: `src/main` (main process), `src/preload` (context bridge), `src/renderer`
 (React UI), `src/shared` (code shared between main and renderer).
+
+## macOS and Windows
+
+Both are supported; keep them working together.
+
+- Renderer paths: use `src/shared/paths.ts`, never `split('/')` or a
+  `${dir}/${name}` template. The renderer has no Node `path`.
+- Keys, the ⌘/Ctrl choice and words that differ (Trash / Recycle Bin):
+  `src/shared/platform.ts` and `formatAccel` / `resolveAccel` in
+  `src/shared/commands.ts`.
+- Windows-only system calls live in `src/main/ipc/windows.ts`; the handlers in
+  `fs.ts` branch to it.
+- Only macOS is released by CI. `npm run package:win` builds an unsigned
+  installer locally, and the updater is off on Windows.
 
 ## Release procedure
 

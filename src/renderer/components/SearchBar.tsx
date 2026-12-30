@@ -1,3 +1,4 @@
+import { formatAccel } from '../../shared/commands'
 import { useEffect, useRef, useState } from 'react'
 import { useSearchStore, type SearchMode } from '../store/searchStore'
 import { usePaneStore } from '../store/paneStore'
@@ -240,7 +241,7 @@ export function SearchBar() {
         <button
           type="button"
           onClick={() => setFieldOpen(true)}
-          data-tip="Search (⌘F)"
+          data-tip={`Search (${formatAccel('Cmd+F')})`}
           aria-label="Search"
           className="absolute inset-0 inline-flex items-center justify-center text-fg-secondary hover:bg-elevated-hover hover:text-fg"
         >

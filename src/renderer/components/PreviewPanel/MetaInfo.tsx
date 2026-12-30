@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import path from 'path-browserify'
+import * as path from '../../../shared/paths'
 import { formatSize, formatDate } from '../../lib/formatters'
 import { useTagStore, EMPTY_TAGS, fallbackTagHex, type TagColor } from '../../store/tagStore'
 import { useAllTagDefs } from '../../store/settingsStore'
