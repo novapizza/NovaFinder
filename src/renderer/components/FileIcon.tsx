@@ -1,12 +1,31 @@
+import { IS_MAC } from '../../shared/platform'
 import { getIconForFile, type IconName } from '../lib/fileIcons'
+import { useWindowsIcon } from '../lib/windowsIcons'
 
 type Props = {
   ext: string
   isDirectory: boolean
   size?: number
+  /** The item on disk. Windows gives programs, shortcuts and some folders an
+   *  icon of their own; without a path they show their type's. */
+  path?: string
 }
 
-export function FileIcon({ ext, isDirectory, size = 18 }: Props) {
+/** A file's icon: drawn here on a Mac, the system's own on Windows. */
+export const FileIcon = IS_MAC ? DrawnIcon : SystemIcon
+
+function SystemIcon({ ext, isDirectory, size = 18, path }: Props) {
+  const icon = useWindowsIcon(ext, isDirectory, path)
+  if (icon === null) return <DrawnIcon ext={ext} isDirectory={isDirectory} size={size} />
+  const box = { width: size, height: size }
+  // An empty box while it's read, so the drawn icon never flashes first.
+  if (!icon) return <span className="flex-shrink-0" style={box} />
+  // Windows draws the 32px one apart, so it stays clear in a row.
+  const src = size * window.devicePixelRatio <= 32 ? icon.small : icon.large
+  return <img src={src} alt="" draggable={false} className="flex-shrink-0 object-contain" style={box} />
+}
+
+function DrawnIcon({ ext, isDirectory, size = 18 }: Props) {
   const kind = getIconForFile(ext, isDirectory)
   const Component = ICONS[kind] ?? Document
   return <Component size={size} ext={ext} />

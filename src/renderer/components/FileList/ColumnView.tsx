@@ -271,7 +271,7 @@ function ColumnRow({
         selected ? 'bg-accent text-on-accent' : 'bg-elevated text-fg hover:bg-elevated-hover',
       ].join(' ')}
     >
-      <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} size={20} />
+      <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} path={entry.path} size={20} />
       <span className="flex-1 truncate">{entry.name}</span>
       {entry.isDirectory && (
         <Icon name="chevron_right" className={`text-[14px] ${selected ? '' : 'text-fg-tertiary'}`} />

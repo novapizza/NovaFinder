@@ -407,6 +407,10 @@ export function registerFsHandlers() {
   // readable by other apps, so there are none there.
   ipcMain.handle('fs:quickAccess', () => IS_WINDOWS ? win.quickAccessFolders() : [])
 
+  // The renderer only asks on Windows; a Mac draws its own (FileIcon.tsx).
+  ipcMain.handle('fs:fileIcons', (_e, requests: win.IconRequest[]) =>
+    IS_WINDOWS ? win.fileIcons(requests) : Promise.reject(new Error('Not available on this system')))
+
   // Eject a mounted volume on macOS via `diskutil eject`. Resolves only on
   // success; rejects with stderr text so the renderer can surface it.
   // Refuses anything the sidebar wouldn't list and anything on the startup

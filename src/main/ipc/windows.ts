@@ -138,6 +138,209 @@ export function watchDrives(win: BrowserWindow) {
   })
 }
 
+/* ── File icons ── */
+
+export type IconRequest = { ext: string; isDirectory: boolean; path?: string }
+/** `of` holds each request's place in `icons`, or -1 for none. */
+export type FileIcons = { icons: { small: Uint8Array; large: Uint8Array }[]; of: number[] }
+
+// Electron's getFileIcon stops at 32px and shows folders as blank files, so
+// this reads the shell's own image lists, as Explorer does: 32px, and 256px
+// or, for an old icon that would sit in a corner of that, 48px.
+const ICON_READER = `
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System; using System.Drawing; using System.Drawing.Imaging; using System.IO; using System.Runtime.InteropServices;
+public static class NovaIcons {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct Info { public IntPtr icon; public int index; public uint attributes;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string name;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string type; }
+  [ComImport, Guid("46EB5926-582E-4017-9FDF-E8998DAA0950"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IImageList { void Add(); void ReplaceIcon(); void SetOverlayImage(); void Replace(); void AddMasked(); void Draw(); void Remove();
+    [PreserveSig] int GetIcon(int index, int flags, out IntPtr icon); }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SHGetFileInfoW(string path, uint attributes, ref Info info, int size, uint flags);
+  [DllImport("shell32.dll")] static extern int SHGetImageList(int list, ref Guid id, out IImageList images);
+  [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
+  const int Px32 = 0, Px48 = 2, Px256 = 4;
+  public static int Index(string path, bool folder, bool byType) {
+    Info info = new Info();
+    uint flags = 0x4000u | (byType ? 0x10u : 0u); // SYSICONINDEX, USEFILEATTRIBUTES
+    IntPtr ok = SHGetFileInfoW(path, folder ? 0x10u : 0x80u, ref info, Marshal.SizeOf(typeof(Info)), flags);
+    return ok == IntPtr.Zero ? -1 : info.index;
+  }
+  static Bitmap Read(int list, int index) {
+    Guid id = typeof(IImageList).GUID; IImageList images; IntPtr icon;
+    if (SHGetImageList(list, ref id, out images) != 0 || images.GetIcon(index, 1, out icon) != 0) throw new Exception("No icon");
+    try { using (Icon i = Icon.FromHandle(icon)) return i.ToBitmap(); } finally { DestroyIcon(icon); }
+  }
+  static bool OnlyCorner(Bitmap b) {
+    for (int y = 0; y < b.Height; y += 2) for (int x = y < 64 ? 64 : 0; x < b.Width; x += 2) if (b.GetPixel(x, y).A != 0) return false;
+    return true;
+  }
+  static string Png(Bitmap b) {
+    using (b) using (MemoryStream s = new MemoryStream()) { b.Save(s, ImageFormat.Png); return Convert.ToBase64String(s.ToArray()); }
+  }
+  public static string Small(int index) { return Png(Read(Px32, index)); }
+  public static string Large(int index) {
+    Bitmap b = Read(Px256, index);
+    if (OnlyCorner(b)) { b.Dispose(); b = Read(Px48, index); }
+    return Png(b);
+  }
+}
+'@
+$icons = New-Object Collections.ArrayList
+$seen = @{}
+$of = @(foreach ($r in $in.items) {
+  $i = [NovaIcons]::Index($r.path, $r.folder, $r.byType)
+  if ($i -ge 0 -and -not $seen.ContainsKey($i)) {
+    try { $seen[$i] = $icons.Add([pscustomobject]@{ small = [NovaIcons]::Small($i); large = [NovaIcons]::Large($i) }) } catch { $seen[$i] = -1 }
+  }
+  if ($i -ge 0) { $seen[$i] } else { -1 }
+})
+ConvertTo-Json -Compress -Depth 3 -InputObject @{ icons = @($icons); of = $of }`
+
+type ShellItem = { path: string; folder: boolean; byType: boolean }
+
+const LOCAL = /^[A-Za-z]:\\/
+const HOLDS_ICON = /\.(exe|ico|cur|scr)$/i
+
+/** Where a path really leads, reading each link on the way instead of
+ *  following it: opening one that points at a server would sign in there.
+ *  Throws if it leaves the drives. */
+async function localPath(p: string, links = 0): Promise<string> {
+  const full = path.win32.normalize(p)
+  if (!LOCAL.test(full) || links > 16) throw new Error('Not on a local drive')
+  const parts = full.slice(3).split('\\').filter(Boolean)
+  let at = full.slice(0, 3)
+  for (const [i, part] of parts.entries()) {
+    const next = path.win32.join(at, part)
+    if ((await fs.lstat(next)).isSymbolicLink()) {
+      const target = await fs.readlink(next)
+      // A drive or a plain relative path; "\\server", "\??\UNC\…" and the like are out.
+      if (!LOCAL.test(target) && /^[\\/]|:/.test(target)) throw new Error('Not on a local drive')
+      return localPath(path.win32.join(path.win32.resolve(at, target), ...parts.slice(i + 1)), links + 1)
+    }
+    at = next
+  }
+  return at
+}
+
+/** A program or icon file on a drive, which Windows can read an icon from
+ *  without following a link anywhere else. */
+async function iconFile(p: string): Promise<ShellItem | null> {
+  try {
+    const real = await localPath(p)
+    if (!HOLDS_ICON.test(real) || !(await fs.lstat(real)).isFile()) return null
+    return { path: real, folder: false, byType: false }
+  } catch {
+    return null
+  }
+}
+
+/** A small settings file's lines (.url, desktop.ini, autorun.inf), as
+ *  lowercase key and value. Plain string steps, so no odd line can make a
+ *  pattern run for ages. */
+async function readIni(file: string): Promise<[key: string, value: string][]> {
+  const real = await localPath(file)
+  const stat = await fs.lstat(real)
+  if (!stat.isFile() || stat.size > 64 * 1024) throw new Error('Not a settings file')
+  const raw = await fs.readFile(real)
+  const text = raw.toString(raw[0] === 0xff && raw[1] === 0xfe ? 'utf16le' : 'utf8').replaceAll('\0', '')
+  return text.split(/[\r\n]/).flatMap((line): [string, string][] => {
+    const eq = line.indexOf('=')
+    return eq > 0 ? [[line.slice(0, eq).trim().toLowerCase(), line.slice(eq + 1).trim()]] : []
+  })
+}
+
+/** The icon file a .url or desktop.ini names, as a full path. Only a file's
+ *  first icon: the shell can't be asked for another by path. */
+async function iconNamedIn(ini: string): Promise<string | null> {
+  try {
+    const values = new Map(await readIni(ini))
+    let named = values.get('iconresource') ?? values.get('iconfile') ?? ''
+    let index = values.get('iconindex') ?? '0'
+    const comma = named.lastIndexOf(',')
+    if (comma > 0) { index = named.slice(comma + 1).trim(); named = named.slice(0, comma).trim() }
+    named = named.replaceAll('"', '')
+    if (!named || index !== '0') return null
+    return path.win32.resolve(path.dirname(ini), named.replace(/%([^%]+)%/g, (all, name) => process.env[name] ?? all))
+  } catch {
+    return null
+  }
+}
+
+/** One of Windows' own files, with or without a place in it; or nothing. */
+const SYSTEM_DLL = /^(@?%SystemRoot%\\system32\\\w+\.dll(\s*,\s*-?\d+)?)?$/i
+/** Settings whose value is words, never a file. */
+const WORDS = new Set(['localizedresourcename', 'infotip', 'foldertype', 'label'])
+/** Settings whose value is a number. Anywhere else, "1" could be a file. */
+const NUMBERS = new Set(['iconindex', 'confirmfileop', 'nosharing'])
+
+/** Whether the shell can read a folder's or drive's own icon without leaving
+ *  this computer. A desktop.ini unpacked into Downloads, or the autorun.inf
+ *  of a USB stick or disc image, could name a server, a link or another shell
+ *  item. So they may name Windows' own files, as the real ones do, and
+ *  nothing else that could be a path. */
+async function staysLocal(dir: string): Promise<boolean> {
+  const safe = await Promise.all(['desktop.ini', 'autorun.inf'].map(async (name) => {
+    const file = path.join(dir, name)
+    try {
+      await fs.lstat(file)
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === 'ENOENT'
+    }
+    // It's there, so anything that stops it being read counts against it.
+    return readIni(file).then((lines) => lines.every(([key, value]) =>
+      SYSTEM_DLL.test(value)
+      || (WORDS.has(key) && /^[^\\/%:.]*$/.test(value))
+      || (NUMBERS.has(key) && /^-?\d+$/.test(value))), () => false)
+  }))
+  return safe.every(Boolean)
+}
+
+/** What to ask the shell for an item's own icon; null if it has none.
+ *  A downloaded shortcut or desktop.ini can put its icon on any server, and
+ *  Windows would sign in there just to draw it. So they're read here, and
+ *  the shell only gets local files, drives and the user's main folders. */
+async function ownIcon(p: string, isDirectory: boolean): Promise<ShellItem | null> {
+  if (!LOCAL.test(p)) return null
+  if (isDirectory) {
+    const { cloud: _cloud, ...known } = windowsSpecialPaths()
+    if (p.length === 3 || Object.values(known).includes(p)) {
+      return await staysLocal(p) ? { path: p, folder: true, byType: false } : null
+    }
+    const named = await iconNamedIn(path.join(p, 'desktop.ini'))
+    return named ? iconFile(named) : null
+  }
+  if (/\.url$/i.test(p)) {
+    const named = await iconNamedIn(p)
+    return named ? iconFile(named) : null
+  }
+  if (/\.lnk$/i.test(p)) {
+    try {
+      const { icon, iconIndex, target } = shell.readShortcutLink(await localPath(p))
+      return (icon && !iconIndex ? await iconFile(icon) : null) ?? await iconFile(target)
+    } catch {
+      return null
+    }
+  }
+  return iconFile(p)
+}
+
+/** The icons Explorer shows. With a path, the item's own icon or none; without
+ *  one, the icon of its type, which needs no file. */
+export async function fileIcons(requests: IconRequest[]): Promise<FileIcons> {
+  const wanted = await Promise.all(requests.map((r): Promise<ShellItem | null> | ShellItem => r.path
+    ? ownIcon(r.path, r.isDirectory)
+    : { path: r.isDirectory ? 'folder' : r.ext ? `file.${r.ext}` : 'file', folder: r.isDirectory, byType: true }))
+  const of = requests.map(() => -1)
+  const items = wanted.flatMap((item, at) => (item ? [{ ...item, at }] : []))
+  if (!items.length) return { icons: [], of }
+  const out = JSON.parse(await powershell(ICON_READER, { items }, 30_000)) as { icons: { small: string; large: string }[]; of: number[] }
+  items.forEach(({ at }, i) => { of[at] = out.of[i] })
+  return { icons: out.icons.map((i) => ({ small: Buffer.from(i.small, 'base64'), large: Buffer.from(i.large, 'base64') })), of }
+}
+
 /* ── Hidden files ── */
 
 const hiddenReads = new Map<string, Promise<Set<string>>>()

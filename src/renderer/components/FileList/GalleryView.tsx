@@ -39,7 +39,7 @@ export function GalleryView({ entries, selection, onSelect, onOpen, onContextMen
             className="max-w-full max-h-full object-contain rounded-lg"
           />
         ) : (
-          <FileIcon ext={current.ext} isDirectory={current.isDirectory} size={96} />
+          <FileIcon ext={current.ext} isDirectory={current.isDirectory} path={current.path} size={96} />
         )}
       </div>
 
@@ -87,7 +87,7 @@ export function GalleryView({ entries, selection, onSelect, onOpen, onContextMen
                 {thumb ? (
                   <img src={thumb} className="max-w-full max-h-full object-contain" />
                 ) : (
-                  <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} size={32} />
+                  <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} path={entry.path} size={32} />
                 )}
               </div>
               <span className="edge-t px-1.5 py-1 text-[11px] font-semibold text-fg truncate w-full text-center">

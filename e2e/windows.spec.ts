@@ -1,5 +1,5 @@
 import { test, expect, row } from './fixtures'
-import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
@@ -119,4 +119,107 @@ test('files from a downloaded zip keep the internet mark', async ({ firstWindow,
   await extract()
   expect(readFileSync(join(workspace, 'beta.txt'), 'utf8')).toBe('beta contents')
   expect(readFileSync(join(workspace, 'beta.txt:Zone.Identifier'), 'utf8')).toContain('ZoneId=3')
+})
+
+test('files and folders show the icons Windows gives them', async ({ firstWindow, workspace }) => {
+  copyFileSync(process.execPath, join(workspace, 'tool.exe'))
+  await go(firstWindow, workspace)
+  for (const name of ['alpha.txt', 'subdir', 'tool.exe']) {
+    await expect(firstWindow.locator(`${row(name)} img[src^="blob:"]`)).toBeVisible({ timeout: 20_000 })
+  }
+  const { of, icons } = await firstWindow.evaluate((exe) => window.fs.fileIcons([
+    { ext: 'txt', isDirectory: false },
+    { ext: '', isDirectory: true },
+    { ext: 'exe', isDirectory: false },
+    { ext: 'exe', isDirectory: false, path: exe },
+    { ext: 'exe', isDirectory: false, path: `${exe}.missing.exe` },
+    { ext: 'exe', isDirectory: false, path: '\\\\localhost\\share\\a.exe' },
+  ]), join(workspace, 'tool.exe'))
+  expect(new Set(of.slice(0, 4)).size).toBe(4)
+  expect(of.slice(4)).toEqual([-1, -1])
+  expect(icons).toHaveLength(4)
+})
+
+test('shortcuts and folders only take an icon from a local file', async ({ app, firstWindow, workspace }) => {
+  const at = (n: string) => join(workspace, n)
+  const exe = at('tool.exe')
+  copyFileSync(process.execPath, exe)
+  const remote = '\\\\localhost\\nova-none\\a.ico'
+  writeFileSync(at('local.url'), `[InternetShortcut]\r\nURL=https://example.com\r\nIconIndex=0\r\nIconFile=${exe}\r\n`)
+  writeFileSync(at('remote.url'), `[InternetShortcut]\r\nURL=https://example.com\r\nIconIndex=0\r\nIconFile=${remote}\r\n`)
+  for (const [dir, icon] of [['localdir', '..\\tool.exe'], ['remotedir', remote]]) {
+    mkdirSync(at(dir))
+    writeFileSync(join(at(dir), 'desktop.ini'), `[.ShellClassInfo]\r\nIconResource=${icon},0\r\n`)
+    execFileSync('attrib', ['+r', at(dir)])
+  }
+  await app.evaluate(({ shell }, [local, far, target, icon]) => {
+    shell.writeShortcutLink(local, { target })
+    shell.writeShortcutLink(far, { target: 'C:\\Windows\\win.ini', icon, iconIndex: 0 })
+  }, [at('local.lnk'), at('remote.lnk'), exe, remote])
+  expect(existsSync(at('remote.lnk'))).toBe(true)
+
+  const { of } = await firstWindow.evaluate((items) => window.fs.fileIcons(items), [
+    { ext: 'exe', isDirectory: false, path: exe },
+    { ext: 'url', isDirectory: false, path: at('local.url') },
+    { ext: 'lnk', isDirectory: false, path: at('local.lnk') },
+    { ext: '', isDirectory: true, path: at('localdir') },
+    { ext: 'url', isDirectory: false, path: at('remote.url') },
+    { ext: 'lnk', isDirectory: false, path: at('remote.lnk') },
+    { ext: '', isDirectory: true, path: at('remotedir') },
+  ])
+  expect(of).toEqual([0, 0, 0, 0, -1, -1, -1])
+})
+
+test('a planted desktop.ini or autorun.inf in a main folder is not followed', async ({ app, firstWindow, workspace }) => {
+  const dir = join(workspace, 'subdir')
+  await app.evaluate(({ app: a }, p) => a.setPath('downloads', p), dir)
+  const ask = () => firstWindow.evaluate(async (p) => (await window.fs.fileIcons([{ ext: '', isDirectory: true, path: p }])).of[0], dir)
+  const ini = (name: string, icon: string) => writeFileSync(join(dir, name), `[.ShellClassInfo]\r\nIconResource=${icon}\r\n`)
+  expect(await ask()).toBe(0)
+  // What Windows writes for Documents.
+  ini('desktop.ini', ['%SystemRoot%\\system32\\imageres.dll,-112', 'LocalizedResourceName=@%SystemRoot%\\system32\\shell32.dll,-21770',
+    'IconFile=%SystemRoot%\\system32\\shell32.dll', 'IconIndex=-235'].join('\r\n'))
+  expect(await ask()).toBe(0)
+  ini('autorun.inf', '\\\\localhost\\nova-none\\a.ico')
+  expect(await ask()).toBe(-1)
+  rmSync(join(dir, 'autorun.inf'))
+  for (const icon of ['//localhost/nova-none/a.ico,0', '\\%HOMEPATH%\\a.ico,0', 'a.ico', 'a', '1', '1,0', '%SystemRoot%\\system32\\imageres.dll1']) {
+    ini('desktop.ini', icon)
+    expect(await ask()).toBe(-1)
+  }
+  rmSync(join(dir, 'desktop.ini'))
+  for (const line of ['DefaultIcon=a', 'icon=1']) {
+    writeFileSync(join(dir, 'autorun.inf'), `[autorun]\r\n${line}\r\n`)
+    expect(await ask()).toBe(-1)
+  }
+  // A link to nothing is still there, unlike a missing file.
+  rmSync(join(dir, 'autorun.inf'))
+  symlinkSync(join(dir, 'gone'), join(dir, 'desktop.ini'), 'junction')
+  expect(await ask()).toBe(-1)
+})
+
+test('a hostile shortcut file cannot hang the app', async ({ firstWindow, workspace }) => {
+  const url = join(workspace, 'slow.url')
+  for (const text of [`IconFile=a${' '.repeat(60_000)}b"c`, '\n'.repeat(60_000), `IconFile=a${' \t'.repeat(500)}b`]) {
+    writeFileSync(url, text)
+    const started = Date.now()
+    const of = await firstWindow.evaluate(async (p) => (await window.fs.fileIcons([{ ext: 'url', isDirectory: false, path: p }])).of, url)
+    expect(of).toEqual([-1])
+    // Takes milliseconds; a backtracking pattern took 10 s. The rest is for a busy machine.
+    expect(Date.now() - started).toBeLessThan(6000)
+  }
+})
+
+test('icons are read through local links, never ones to a server', async ({ firstWindow, workspace }) => {
+  copyFileSync(process.execPath, join(workspace, 'subdir', 'tool.exe'))
+  symlinkSync(join(workspace, 'subdir'), join(workspace, 'junction'), 'junction')
+  const ask = (p: string) => firstWindow.evaluate(async (file) =>
+    (await window.fs.fileIcons([{ ext: 'exe', isDirectory: false, path: file }])).of[0], p)
+  expect(await ask(join(workspace, 'junction', 'tool.exe'))).toBe(0)
+  try {
+    symlinkSync('\\\\localhost\\nova-none\\a.exe', join(workspace, 'remote.exe'), 'file')
+  } catch {
+    test.skip(true, 'Making links needs Developer Mode')
+  }
+  expect(await ask(join(workspace, 'remote.exe'))).toBe(-1)
 })
