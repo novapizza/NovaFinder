@@ -215,8 +215,10 @@ async function localPath(p: string, links = 0): Promise<string> {
   for (const [i, part] of parts.entries()) {
     const next = path.win32.join(at, part)
     if ((await fs.lstat(next)).isSymbolicLink()) {
-      const target = path.win32.resolve(at, await fs.readlink(next))
-      return localPath(path.win32.join(target, ...parts.slice(i + 1)), links + 1)
+      const target = await fs.readlink(next)
+      // A drive or a plain relative path; "\\server", "\??\UNC\…" and the like are out.
+      if (!LOCAL.test(target) && /^[\\/]|:/.test(target)) throw new Error('Not on a local drive')
+      return localPath(path.win32.join(path.win32.resolve(at, target), ...parts.slice(i + 1)), links + 1)
     }
     at = next
   }
@@ -267,7 +269,9 @@ async function iconNamedIn(ini: string): Promise<string | null> {
   }
 }
 
-const SYSTEM_DLL = /%SystemRoot%\\system32\\\w+\.dll/gi
+const SYSTEM_DLL = /@?%SystemRoot%\\system32\\\w+\.dll/gi
+/** Settings whose value is words, never a file. */
+const WORDS = new Set(['localizedresourcename', 'infotip', 'foldertype', 'label'])
 
 /** Whether the shell can read a folder's or drive's own icon without leaving
  *  this computer. A desktop.ini unpacked into Downloads, or the autorun.inf
@@ -276,14 +280,17 @@ const SYSTEM_DLL = /%SystemRoot%\\system32\\\w+\.dll/gi
  *  nothing else that could be a path. */
 async function staysLocal(dir: string): Promise<boolean> {
   const safe = await Promise.all(['desktop.ini', 'autorun.inf'].map(async (name) => {
+    const file = path.join(dir, name)
     try {
-      return (await readIni(path.join(dir, name))).every(([key, value]) => {
-        const rest = value.replace(SYSTEM_DLL, '')
-        return !key.includes('clsid') && (key.startsWith('icon') ? /^[,\s\d-]*$/ : /^[^\\/%:.]*$/).test(rest)
-      })
+      await fs.lstat(file)
     } catch (err) {
       return (err as NodeJS.ErrnoException).code === 'ENOENT'
     }
+    // It's there, so anything that stops it being read counts against it.
+    return readIni(file).then((lines) => lines.every(([key, value]) => {
+      const rest = value.replace(SYSTEM_DLL, '')
+      return (WORDS.has(key) ? /^[^\\/%:.]*$/ : /^[,\s\d-]*$/).test(rest)
+    }), () => false)
   }))
   return safe.every(Boolean)
 }

@@ -185,6 +185,13 @@ test('a planted desktop.ini or autorun.inf in a main folder is not followed', as
     ini('desktop.ini', icon)
     expect(await ask()).toBe(-1)
   }
+  rmSync(join(dir, 'desktop.ini'))
+  writeFileSync(join(dir, 'autorun.inf'), '[autorun]\r\nDefaultIcon=a\r\n')
+  expect(await ask()).toBe(-1)
+  // A link to nothing is still there, unlike a missing file.
+  rmSync(join(dir, 'autorun.inf'))
+  symlinkSync(join(dir, 'gone'), join(dir, 'desktop.ini'), 'junction')
+  expect(await ask()).toBe(-1)
 })
 
 test('a hostile shortcut file cannot hang the app', async ({ firstWindow, workspace }) => {
