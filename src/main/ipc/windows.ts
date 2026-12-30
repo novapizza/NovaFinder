@@ -269,9 +269,12 @@ async function iconNamedIn(ini: string): Promise<string | null> {
   }
 }
 
-const SYSTEM_DLL = /@?%SystemRoot%\\system32\\\w+\.dll/gi
+/** One of Windows' own files, with or without a place in it; or nothing. */
+const SYSTEM_DLL = /^(@?%SystemRoot%\\system32\\\w+\.dll(\s*,\s*-?\d+)?)?$/i
 /** Settings whose value is words, never a file. */
 const WORDS = new Set(['localizedresourcename', 'infotip', 'foldertype', 'label'])
+/** Settings whose value is a number. Anywhere else, "1" could be a file. */
+const NUMBERS = new Set(['iconindex', 'confirmfileop', 'nosharing'])
 
 /** Whether the shell can read a folder's or drive's own icon without leaving
  *  this computer. A desktop.ini unpacked into Downloads, or the autorun.inf
@@ -287,10 +290,10 @@ async function staysLocal(dir: string): Promise<boolean> {
       return (err as NodeJS.ErrnoException).code === 'ENOENT'
     }
     // It's there, so anything that stops it being read counts against it.
-    return readIni(file).then((lines) => lines.every(([key, value]) => {
-      const rest = value.replace(SYSTEM_DLL, '')
-      return (WORDS.has(key) ? /^[^\\/%:.]*$/ : /^[,\s\d-]*$/).test(rest)
-    }), () => false)
+    return readIni(file).then((lines) => lines.every(([key, value]) =>
+      SYSTEM_DLL.test(value)
+      || (WORDS.has(key) && /^[^\\/%:.]*$/.test(value))
+      || (NUMBERS.has(key) && /^-?\d+$/.test(value))), () => false)
   }))
   return safe.every(Boolean)
 }

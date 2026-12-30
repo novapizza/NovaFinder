@@ -176,18 +176,22 @@ test('a planted desktop.ini or autorun.inf in a main folder is not followed', as
   const ask = () => firstWindow.evaluate(async (p) => (await window.fs.fileIcons([{ ext: '', isDirectory: true, path: p }])).of[0], dir)
   const ini = (name: string, icon: string) => writeFileSync(join(dir, name), `[.ShellClassInfo]\r\nIconResource=${icon}\r\n`)
   expect(await ask()).toBe(0)
-  ini('desktop.ini', '%SystemRoot%\\system32\\imageres.dll,-184')
+  // What Windows writes for Documents.
+  ini('desktop.ini', ['%SystemRoot%\\system32\\imageres.dll,-112', 'LocalizedResourceName=@%SystemRoot%\\system32\\shell32.dll,-21770',
+    'IconFile=%SystemRoot%\\system32\\shell32.dll', 'IconIndex=-235'].join('\r\n'))
   expect(await ask()).toBe(0)
   ini('autorun.inf', '\\\\localhost\\nova-none\\a.ico')
   expect(await ask()).toBe(-1)
   rmSync(join(dir, 'autorun.inf'))
-  for (const icon of ['//localhost/nova-none/a.ico,0', '\\%HOMEPATH%\\a.ico,0', 'a.ico', 'a']) {
+  for (const icon of ['//localhost/nova-none/a.ico,0', '\\%HOMEPATH%\\a.ico,0', 'a.ico', 'a', '1', '1,0', '%SystemRoot%\\system32\\imageres.dll1']) {
     ini('desktop.ini', icon)
     expect(await ask()).toBe(-1)
   }
   rmSync(join(dir, 'desktop.ini'))
-  writeFileSync(join(dir, 'autorun.inf'), '[autorun]\r\nDefaultIcon=a\r\n')
-  expect(await ask()).toBe(-1)
+  for (const line of ['DefaultIcon=a', 'icon=1']) {
+    writeFileSync(join(dir, 'autorun.inf'), `[autorun]\r\n${line}\r\n`)
+    expect(await ask()).toBe(-1)
+  }
   // A link to nothing is still there, unlike a missing file.
   rmSync(join(dir, 'autorun.inf'))
   symlinkSync(join(dir, 'gone'), join(dir, 'desktop.ini'), 'junction')
