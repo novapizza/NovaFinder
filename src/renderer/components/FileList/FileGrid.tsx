@@ -226,7 +226,7 @@ function GridTile({ entry, selected, onSelect, onOpen, onRename, onContextMenu, 
             onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
           />
         ) : (
-          <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} size={48} />
+          <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} path={entry.path} size={48} />
         )}
       </div>
 

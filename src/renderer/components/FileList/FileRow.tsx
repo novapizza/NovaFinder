@@ -108,7 +108,7 @@ export function FileRow({ entry, selected, onSelect, onOpen, onRename, onContext
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); onContextMenu(e, entry.path) }}
     >
       <span className="flex items-center justify-center">
-        <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} size={20} />
+        <FileIcon ext={entry.ext} isDirectory={entry.isDirectory} path={entry.path} size={20} />
       </span>
 
       {editing ? (

@@ -125,7 +125,7 @@ Nova's Custom themes, built as in Lumia (Jasper, 2026-12-05). The colour maths s
 ## Extra colours
 
 - **Tag colours** (`TAG_COLORS` in `store/tagStore.ts`, and the user's own tags): content colours, the user's labels, kept raw like Finder's. Written once, in `tagStore.ts` (`fallbackTagHex` covers a tag id with no definition left).
-- **File-type icons:** content colours, drawn flat (see Differs). One set for both themes; the folder blue is a raw content colour, not the accent.
+- **File-type icons:** on Windows, the icons Windows itself shows, for the user's own default apps. On a Mac, content colours, drawn flat (see Differs). One set for both themes; the folder blue is a raw content colour, not the accent.
 - **Git status tags** on list rows (Badges and tags › Status tags, a pill per tag): Modified `warning`, Added `success`, Deleted `danger`, Renamed and Untracked `fg-secondary` on `hover-overlay` (so they still show on an `elevated` row). No new roles.
 - **Syntax highlighting** in previews: content colours, one set per theme, as today.
 
@@ -149,5 +149,5 @@ Nova's Custom themes, built as in Lumia (Jasper, 2026-12-05). The colour maths s
 | The updater still downloads an update on its own and installs it on quit, as before | A check isn't consent | Changing what the updater does is out of scope for a restyle (keep behaviour). Raise before the next release. |
 | The conflict dialog ignores a click on the scrim (`Dialog scrimCancels={false}`) | A click on the scrim cancels | It never took one; a stray click would cancel a paste. |
 | The files (list rows, column rows, cards) sit on `elevated`, above the bars' level, though they scroll (Jasper, 2026-12-02) | What scrolls never sits higher than the bar above it | The files stand a step above the file area, which is now `toolbar`; the only step left is `elevated`. |
-| File-type icons keep their colours, drawn flat: solid shapes, no gradients or highlights (Jasper, 2026-12-02) | Raw colour only for content; no gradients | An icon stands for the user's file, so it counts as content. Colour lets you spot a folder or a PDF at a glance. |
+| On a Mac, file-type icons keep their colours, drawn flat: solid shapes, no gradients or highlights (Jasper, 2026-12-02) | Raw colour only for content; no gradients | An icon stands for the user's file, so it counts as content. Colour lets you spot a folder or a PDF at a glance. |
 | Show Hidden Files (⇧⌘.) and Show Preview (⇧⌘P) stay in the View menu as checkbox items, per window and not saved (Jasper, 2026-12-02) | All of an app's settings live on the Settings page | They're view toggles for the front window, like Finder's, not settings that persist. A Settings row would apply to every window. |

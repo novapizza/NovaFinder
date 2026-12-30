@@ -1,5 +1,5 @@
 import { test, expect, row } from './fixtures'
-import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
@@ -119,4 +119,53 @@ test('files from a downloaded zip keep the internet mark', async ({ firstWindow,
   await extract()
   expect(readFileSync(join(workspace, 'beta.txt'), 'utf8')).toBe('beta contents')
   expect(readFileSync(join(workspace, 'beta.txt:Zone.Identifier'), 'utf8')).toContain('ZoneId=3')
+})
+
+test('files and folders show the icons Windows gives them', async ({ firstWindow, workspace }) => {
+  copyFileSync(process.execPath, join(workspace, 'tool.exe'))
+  await go(firstWindow, workspace)
+  for (const name of ['alpha.txt', 'subdir', 'tool.exe']) {
+    await expect(firstWindow.locator(`${row(name)} img[src^="blob:"]`)).toBeVisible({ timeout: 20_000 })
+  }
+  const { of, icons } = await firstWindow.evaluate((exe) => window.fs.fileIcons([
+    { ext: 'txt', isDirectory: false },
+    { ext: '', isDirectory: true },
+    { ext: 'exe', isDirectory: false },
+    { ext: 'exe', isDirectory: false, path: exe },
+    { ext: 'exe', isDirectory: false, path: `${exe}.missing.exe` },
+    { ext: 'exe', isDirectory: false, path: '\\\\localhost\\share\\a.exe' },
+  ]), join(workspace, 'tool.exe'))
+  expect(new Set(of.slice(0, 4)).size).toBe(4)
+  expect(of.slice(4)).toEqual([-1, -1])
+  expect(icons).toHaveLength(4)
+})
+
+test('shortcuts and folders only take an icon from a local file', async ({ app, firstWindow, workspace }) => {
+  const at = (n: string) => join(workspace, n)
+  const exe = at('tool.exe')
+  copyFileSync(process.execPath, exe)
+  const remote = '\\\\localhost\\nova-none\\a.ico'
+  writeFileSync(at('local.url'), `[InternetShortcut]\r\nURL=https://example.com\r\nIconIndex=0\r\nIconFile=${exe}\r\n`)
+  writeFileSync(at('remote.url'), `[InternetShortcut]\r\nURL=https://example.com\r\nIconIndex=0\r\nIconFile=${remote}\r\n`)
+  for (const [dir, icon] of [['localdir', '..\\tool.exe'], ['remotedir', remote]]) {
+    mkdirSync(at(dir))
+    writeFileSync(join(at(dir), 'desktop.ini'), `[.ShellClassInfo]\r\nIconResource=${icon},0\r\n`)
+    execFileSync('attrib', ['+r', at(dir)])
+  }
+  await app.evaluate(({ shell }, [local, far, target, icon]) => {
+    shell.writeShortcutLink(local, { target })
+    shell.writeShortcutLink(far, { target: 'C:\\Windows\\win.ini', icon, iconIndex: 0 })
+  }, [at('local.lnk'), at('remote.lnk'), exe, remote])
+  expect(existsSync(at('remote.lnk'))).toBe(true)
+
+  const { of } = await firstWindow.evaluate((items) => window.fs.fileIcons(items), [
+    { ext: 'exe', isDirectory: false, path: exe },
+    { ext: 'url', isDirectory: false, path: at('local.url') },
+    { ext: 'lnk', isDirectory: false, path: at('local.lnk') },
+    { ext: '', isDirectory: true, path: at('localdir') },
+    { ext: 'url', isDirectory: false, path: at('remote.url') },
+    { ext: 'lnk', isDirectory: false, path: at('remote.lnk') },
+    { ext: '', isDirectory: true, path: at('remotedir') },
+  ])
+  expect(of).toEqual([0, 0, 0, 0, -1, -1, -1])
 })

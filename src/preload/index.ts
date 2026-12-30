@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { FileEntry, Volume } from '../main/ipc/fs'
+import type { FileIcons, IconRequest } from '../main/ipc/windows'
 import type { TagColor } from '../main/ipc/tags'
 
 export type SpecialPaths = {
@@ -71,6 +72,7 @@ contextBridge.exposeInMainWorld('fs', {
   eject: (volumePath: string) => ipcRenderer.invoke('fs:eject', volumePath),
   listVolumes: () => ipcRenderer.invoke('fs:listVolumes'),
   quickAccess: () => ipcRenderer.invoke('fs:quickAccess'),
+  fileIcons: (requests: IconRequest[]) => ipcRenderer.invoke('fs:fileIcons', requests),
   restore: (paths: string[]) => ipcRenderer.invoke('fs:restore', paths),
   emptyTrash: () => ipcRenderer.invoke('fs:emptyTrash'),
   mkdir: (p: string) => ipcRenderer.invoke('fs:mkdir', p),
@@ -193,6 +195,7 @@ declare global {
       eject(volumePath: string): Promise<void>
       listVolumes(): Promise<Volume[]>
       quickAccess(): Promise<{ name: string; path: string }[]>
+      fileIcons(requests: IconRequest[]): Promise<FileIcons>
       restore(paths: string[]): Promise<string[]>
       emptyTrash(): Promise<void>
       mkdir(p: string): Promise<void>
